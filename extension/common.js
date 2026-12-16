@@ -2,7 +2,6 @@
 var GM = {
   wh: 0.24, co2: 0.03, water: 0.26,
   api: 'https://script.google.com/macros/s/AKfycbyOkJlWK38_y4-VEzndgFDyyqXlStvHOI5yqixAD5JZ5Vmdc2dKjvI5aW6cAWfCr-4/exec',
-  web: 'https://yubahiko-del.github.io/gemini-meter/',
   day(n = 0) { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n);
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); },
   fmt(v, d = 2) { return v.toLocaleString('ja-JP', { minimumFractionDigits: d, maximumFractionDigits: d }); },

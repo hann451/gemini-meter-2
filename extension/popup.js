@@ -14,7 +14,7 @@ async function draw() {
   if (!on) return;
   const A = o.state.rank.map(x => x.me ? { ...x, w: x.w + p, m: x.m + p, t: x.t + p } : x).sort((a, b) => b[R] - a[R]);
   const me = A.find(x => x.me), z = A.filter(x => !x.me), mx = Math.max(1, ...A.map(x => x[R])), av = z.reduce((s, x) => s + x[R], 0) / (z.length || 1);
-  $('cmp').textContent = !z.length ? 'まだ自分だけです。友達にもこの拡張機能かウェブ版を使ってもらうと比べられます。'
+  $('cmp').textContent = !z.length ? 'まだ自分だけです。友達にもこの拡張機能を使ってもらうと比べられます。'
     : `${A.length}人中${A.filter(x => x[R] > me[R]).length + 1}位。他の人の平均より${GM.fmt(Math.abs(me[R] - av) * GM.wh)} Wh${me[R] >= av ? '多い' : '少ない'}です。` + (Math.abs(me[R] - av) < 0.05 ? '' : (d => `電気代で${d.yen}、エアコン${d.aircon}分の差です。`)(homeOf(Math.abs(me[R] - av) * GM.wh, o.rate)));
   $('rk').replaceChildren(...A.map(x => {
     const li = el('li', x.me ? 'me' : ''), r = el('div', 'r'), b = el('div', 'bar'), i = el('i'); i.style.width = x[R] / mx * 100 + '%'; b.append(i);
@@ -35,7 +35,6 @@ $('seg').onclick = e => { if (e.target.dataset.r) { R = e.target.dataset.r; draw
 form('rf', () => chrome.storage.local.set({ rate: Math.min(200, Math.max(1, Number($('rate').value) || HOME.yen)) }));
 $('plus').onclick = () => chrome.runtime.sendMessage({ k: 'ask', how: 'manual' });
 $('show').onchange = () => chrome.storage.local.set({ show: $('show').checked });
-$('web').onclick = e => { e.preventDefault(); chrome.tabs.create({ url: GM.web }); };
 $('cp').onclick = async () => { try { await navigator.clipboard.writeText(o.me.id + '.' + o.me.token); $('cp').textContent = 'コピーしました（他の人に見せないでください）'; } catch { $('cp').textContent = 'コピーできませんでした'; } };
 let arm = 0;
 $('bye').onclick = async () => { if (Date.now() - arm > 5000) { arm = Date.now(); $('bye').textContent = 'もう一度押すと消えます（元に戻せません）'; return; } try { await send('leave'); } catch (x) { $('err').textContent = x.message; $('err').hidden = false; } $('bye').textContent = 'ランキングから抜けて記録を消す'; };

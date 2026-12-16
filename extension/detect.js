@@ -36,6 +36,7 @@ function watchGemini(onAsk) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target.closest?.('.ql-editor') && filled()) arm(true);
   };
   const click = e => {
+    if (e.composedPath?.().some(el => el?.id === 'gemini-power-meter')) return;
     const t = e.target; if (!t.closest) return;
     if (t.closest('.send-button, [data-test-id="send-button-container"]')) { if (filled() || count('uploader-file-preview, .file-preview-container')) arm(true); return; }
     if (t.closest('[data-test-id="regenerate-option"]')) { arm(true); return; }

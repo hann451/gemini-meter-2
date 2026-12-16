@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gemini電力メーター</title>
+<meta name="description" content="Geminiに質問すると、使った電力の推定値を自動で計算してランキングで比べられるアプリ">
+<meta property="og:title" content="Gemini電力メーター"><meta property="og:description" content="Geminiに質問して、使った電力をみんなと比べよう">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffd41f'/%3E%3Cpath d='M18 4 8 18h7l-2 10 11-15h-7z' fill='%23191710'/%3E%3C/svg%3E">
+<script src="config.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600&family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17160f);--ink:light-dark(#191710,#f6f2e2);--sub:light-dark(#5c5848,#b9b29a);--line:light-dark(#dcd7c4,#403c2c);--soft:light-dark(#f6f3e8,#24221a);--y:#ffd41f;--red:light-dark(#d4261f,#ff6a5e);--num:"Barlow Semi Condensed","Zen Kaku Gothic New",sans-serif}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}[hidden]{display:none!important}
+body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.65 "Zen Kaku Gothic New","Hiragino Sans","Yu Gothic UI",sans-serif}
+h1,h2,p{margin:0}h1{font-size:22px;font-weight:900;line-height:1.2}h2{font-size:21px;font-weight:900}
+button,input,textarea{font:inherit;color:inherit;min-height:44px;border:1.5px solid var(--ink);border-radius:8px;background:var(--bg);padding:8px 14px}button{font-weight:700;cursor:pointer}button:hover{background:var(--soft)}button:disabled{opacity:.45;cursor:default}
+input,textarea{width:100%;font-size:16px}.k{background:var(--ink);color:var(--bg)}.k:hover{background:var(--ink);opacity:.85}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}.s{font-size:14px;color:var(--sub)}label{font-size:14px;font-weight:700}
+header{background:var(--y);color:#191710;padding:12px max(16px,calc((100% - 1160px)/2));display:flex;gap:8px 24px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.m{display:flex;align-items:flex-end;gap:10px}.dr{display:flex;gap:3px;font:600 34px/1.25 var(--num)}.dr b{background:#191710;color:#fff;width:.86em;text-align:center;border-radius:4px;font-weight:600}.dr b.r{background:#d4261f}.dr i{font-style:normal}
+.m small{font-size:14px;line-height:1.35}
+nav{display:none}main{flex:1;min-height:0;width:100%;max-width:1192px;margin:auto;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:0 32px;padding:0 16px}
+#chat{display:flex;flex-direction:column;min-height:0}#log{flex:1;overflow-y:auto;padding:20px 4px}
+.q{background:var(--soft);border-radius:12px;padding:10px 14px;margin:0 0 14px auto;width:fit-content;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere}
+.a{margin-bottom:26px;overflow-wrap:anywhere}.a p,.a ul,.a ol,.a pre{margin:0 0 10px}.a h3{font-size:17px;margin:14px 0 6px}.a pre{background:var(--soft);padding:12px;border-radius:8px;overflow-x:auto;font-size:14px}.a ul,.a ol{padding-left:1.5em}
+.wh{display:inline-block;background:var(--y);color:#191710;border-radius:5px;padding:1px 9px;font-size:14px;font-weight:700}.er{border:1.5px solid var(--red);border-radius:8px;padding:10px 14px;margin-bottom:20px}
+#empty{padding:8vh 0;max-width:30em}#empty button{display:block;margin-top:10px;text-align:left}
+form#f{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:10px 0}#f textarea{resize:none;max-height:180px}#f+p{padding-bottom:12px}
+#side{overflow-y:auto;padding:20px 4px;border-left:1px solid var(--line);padding-left:28px}.sec+.sec{margin-top:30px;border-top:1px solid var(--line);padding-top:22px}
+.seg{display:flex;gap:6px;margin:12px 0}.seg button{flex:1;padding:6px}.seg [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+ol.r{list-style:none;padding:0;margin:12px 0 0}ol.r li{padding:8px 0;border-top:1px solid var(--line)}.rr{display:flex;gap:9px;align-items:baseline}.rr b{flex:1;overflow-wrap:anywhere}.rr span{font:600 20px/1.4 var(--num);white-space:nowrap}.bar{height:12px;background:var(--line);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ink)}.me .bar i{background:var(--red)}
+.wk{display:flex;gap:6px;height:96px;align-items:flex-end;border-bottom:2px solid var(--ink);margin-top:10px}.wk div{flex:1;text-align:center;font:600 14px/1.5 var(--num)}.wk i{display:block;background:var(--y);border-radius:3px 3px 0 0}.wk div:last-child i{background:var(--red)}.ax{display:flex;gap:6px}.ax span{flex:1;text-align:center;font-size:13px;color:var(--sub)}
+.g{display:grid;gap:8px;margin-top:12px}details{margin-top:14px}summary{font-weight:700;cursor:pointer;min-height:44px;display:flex;align-items:center}
+#start{flex:1;display:grid;place-items:center;padding:24px 16px;overflow-y:auto}#start>div{width:100%;max-width:440px}
+@media(max-width:800px){nav{display:flex;border-bottom:1px solid var(--line)}nav button{flex:1;border:0;border-radius:0;border-bottom:4px solid transparent}nav [aria-pressed=true]{border-color:var(--red)}main{grid-template-columns:minmax(0,1fr)}#side{border:0;padding-left:4px}main[data-v=chat] #side,main[data-v=side] #chat{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body>
+<header><h1>Gemini電力メーター</h1><div class="m"><div class="dr" id="dr" role="img"></div><small id="hd">今日の消費電力<br>（推定）</small></div></header>
+<section id="start" hidden><div><h2>ニックネームを決めて始める</h2><p style="margin:8px 0 16px">Geminiに質問すると、使った電力を自動で計算し、ランキングに載せます。</p>
+ <form id="reg" class="g"><label for="nick">ニックネーム（20文字まで）</label><input id="nick" maxlength="20" autocomplete="off" required><label for="inv">合言葉（教えてもらった場合だけ）</label><input id="inv" autocomplete="off"><button class="k">始める</button></form><p class="s" id="rm" role="alert" style="margin-top:10px"></p>
+ <p class="s" style="margin-top:14px">ニックネームと質問した回数は、このアプリを使う全員に見えます。質問の文章は記録しませんが、回答のためにGoogleへ送られ、無料枠ではGoogleの製品改善に使われることがあります。個人情報や秘密は書かないでください。</p>
+ <details><summary>別の端末の記録を引き継ぐ</summary><form id="res" class="g"><label for="tc">引き継ぎコード</label><input id="tc" autocomplete="off" required><button>引き継ぐ</button></form></details></div></section>
+<nav id="nav" hidden><button data-v="chat">質問する</button><button data-v="side">ランキング</button></nav>
+<main id="main" data-v="chat" hidden>
+ <section id="chat"><div id="log" aria-live="polite"></div><form id="f"><textarea id="t" rows="1" maxlength="4000" aria-label="Geminiへの質問" placeholder="Geminiに質問する"></textarea><button class="k" id="go">送信</button></form><p class="s">回答は間違うことがあります。<span id="left"></span></p></section>
+ <aside id="side"><div class="sec"><h2>消費電力ランキング</h2><div class="seg" id="seg"><button data-r="w">7日</button><button data-r="m">30日</button><button data-r="t">累計</button></div><p id="cmp"></p><ol class="r" id="rk"></ol></div>
+ <div class="sec"><h2>自分の7日間</h2><p class="s" id="eq"></p><div class="wk" id="wk"></div><div class="ax" id="ax"></div></div>
+ <div class="sec"><h2>設定</h2><form id="rn" class="g"><label for="nn">ニックネーム</label><input id="nn" maxlength="20" autocomplete="off" required><button>変更する</button></form>
+ <button id="clr" style="width:100%;margin-top:10px">新しい会話を始める</button><p class="s" id="sm" role="status"></p>
+ <details><summary>自分のAPIキーを使う</summary><p class="s">みんなで使う無料枠が足りないときに使えます。キーはこのブラウザにだけ保存し、Geminiへ直接送ります。アプリの管理者には届きません。共用のパソコンでは使わないでください。</p><form id="kf" class="g"><label for="key">Gemini APIキー</label><input id="key" type="password" autocomplete="off"><button>保存する</button><button type="button" id="kd">キーを消す</button></form></details>
+ <details><summary>別の端末に引き継ぐ</summary><p class="s">このコードを持つ人は、あなたとして使えます。他の人に見せないでください。</p><div class="g"><input id="my" readonly aria-label="引き継ぎコード"><button id="cp">表示してコピー</button></div></details>
+ <details><summary>計算方法</summary><p class="s">質問1回を0.24 Wh、CO2 0.03 g、水 0.26 mLとして計算した推定値です。Googleの論文（Elsworthほか、2025年）にある、Geminiアプリのテキスト質問の中央値（2025年5月）を使っています。このアプリのモデルの実測値ではなく、質問の長さによる違いも含みません。</p></details>
+ <details><summary>記録を消してやめる</summary><p class="s">ランキングから消え、回数も元に戻せません。</p><button id="bye" style="margin-top:8px">記録を消す</button></details></div></aside>
+</main>
+<script>{
+const $=i=>document.getElementById(i),WH=.24,KEY='gem-chat-meter',MODELS=['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite','gemini-3.1-flash-lite'];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),fmt=(v,d=2)=>v.toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d});
+let L={};try{L=JSON.parse(localStorage.getItem(KEY))||{}}catch{}
+if(!Array.isArray(L.msgs))L.msgs=[];
+const keep=()=>{L.msgs=L.msgs.slice(-60);try{localStorage.setItem(KEY,JSON.stringify(L));return true}catch{return false}};
+const API=String(window.API_URL||'').trim();
+// text/plain で送るのは、Apps Script が事前確認（プリフライト）に応答しないため
+const call=async(f,...a)=>{if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(API)&&!/^http:\/\/localhost:/.test(API))throw Error('準備中です。管理者は config.js に、Apps Script の「/exec」で終わるURLを設定してください。');
+ let j;try{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({f,a}),redirect:'follow',credentials:'omit'});j=await r.json()}catch{throw Error('サーバーにつながりませんでした。通信を確認し、続くときは管理者に知らせてください。')}
+ if(j.error)throw Error(j.error);return j.ok};
+const why=e=>String(e&&e.message||e).replace(/^(Error|Exception|ScriptError):\s*/,'').replace(/^Error:\s*/,'');
+let S=null,R='w',busy=false,err='';
+const inl=s=>s.replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\[([^\]]+)\]\((https:\/\/[^\s)&]+(?:&#38;[^\s)&]+)*)\)/g,'<a href="$2" target="_blank" rel="noopener" style="color:inherit">$1</a>');
+function md(src){return src.split(/```/).map((b,i)=>{if(i%2)return'<pre>'+esc(b.replace(/^[\w+-]*\n/,''))+'</pre>';let o='',li='';const end=()=>{if(li){o+=`</${li}>`;li=''}};
+ for(const raw of b.split('\n')){const l=raw.trim();let m;if(!l){end();continue}
+  if(m=l.match(/^#{1,6}\s+(.+)/)){end();o+='<h3>'+inl(esc(m[1]))+'</h3>'}
+  else if(m=l.match(/^[-*•]\s+(.+)/)){if(li!=='ul'){end();o+='<ul>';li='ul'}o+='<li>'+inl(esc(m[1]))+'</li>'}
+  else if(m=l.match(/^(\d+)[.)]\s+(.+)/)){if(li!=='ol'){end();o+=`<ol start="${+m[1]}">`;li='ol'}o+='<li>'+inl(esc(m[2]))+'</li>'}
+  else if(/^(-{3,}|\*{3,})$/.test(l))end();else{end();o+='<p>'+inl(esc(l))+'</p>'}}end();return o}).join('')}
+function meter(){const c=S?S.days.at(-1).c:0,w=c*WH;$('dr').innerHTML=[...w.toFixed(2).padStart(6,'0')].map((x,i,a)=>x==='.'?'<i>.</i>':`<b class="${i>a.indexOf('.')?'r':''}">${x}</b>`).join('')+'<i>&nbsp;Wh</i>';$('dr').setAttribute('aria-label','今日 '+fmt(w)+'ワット時');$('hd').innerHTML=S?`今日 ${c}回<br>（推定）`:'今日の消費電力<br>（推定）'}
+function log(down){$('log').innerHTML=(L.msgs.length||busy||err?'':`<div id="empty"><h2>Geminiに何でも質問してください</h2><p>1回ごとに ${WH} Wh を自動で足します。</p>${['お米の消費量が減っている理由は？','電子レンジの仕組みを簡単に教えて'].map(x=>`<button type="button" data-q="${x}">${x}</button>`).join('')}</div>`)+L.msgs.map(m=>m.role==='user'?`<div class="q">${esc(m.text)}</div>`:`<div class="a">${md(m.text)}<span class="wh">＋${WH} Wh</span></div>`).join('')+(busy?'<p class="s">Geminiが回答しています…</p>':'')+(err?`<p class="er">${esc(err)}</p>`:'');if(down)$('log').scrollTop=$('log').scrollHeight}
+function side(){const A=[...S.rank].sort((a,b)=>b[R]-a[R]),mx=Math.max(1,...A.map(x=>x[R])),me=A.find(x=>x.me),o=A.filter(x=>!x.me),av=o.reduce((s,x)=>s+x[R],0)/(o.length||1);
+ $('cmp').textContent=!o.length?'まだ自分だけです。このアプリのリンクを送ると、比べられます。':`${A.length}人中${A.filter(x=>x[R]>me[R]).length+1}位。`+(av?`他の人の平均より${fmt(Math.abs(me[R]-av)*WH)} Wh${me[R]>=av?'多い':'少ない'}です。`:'');
+ const row=x=>`<li class="${x.me?'me':''}"><div class="rr"><span>${A.filter(y=>y[R]>x[R]).length+1}</span><b>${esc(x.n)}${x.me?'（あなた）':''}</b><span>${fmt(x[R]*WH)} Wh</span></div><div class="bar"><i style="width:${x[R]/mx*100}%"></i></div><div class="s">${x[R]}回</div></li>`;
+ $('rk').innerHTML=A.slice(0,50).map(row).join('')+(A.indexOf(me)>=50?row(me):'');
+ document.querySelectorAll('#seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===R));
+ const w=S.days.reduce((s,x)=>s+x.c,0),sec=w*WH*36,m=Math.max(1,...S.days.map(x=>x.c));$('eq').textContent=`${w}回・${fmt(w*WH)} Wh（テレビ約${sec<60?fmt(sec,0)+'秒':fmt(sec/60,1)+'分'}ぶんの電力）・CO2 ${fmt(w*.03)} g・水 ${fmt(w*.26)} mL`;
+ $('wk').innerHTML=S.days.map(x=>`<div>${x.c||''}<i style="height:${x.c/m*70}px"></i></div>`).join('');$('ax').innerHTML=S.days.map(x=>`<span>${+x.d.slice(5,7)}/${+x.d.slice(8)}</span>`).join('');
+ $('left').textContent=L.key?'自分のAPIキーを使用中です。':`今日はあと${Math.max(0,S.limit-S.days.at(-1).c)}回質問できます。`;if(document.activeElement!==$('nn'))$('nn').value=S.name}
+const put=s=>{S=s;meter();side()};
+function view(v){$('main').dataset.v=v;document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));if(v==='chat')log(true)}
+function show(on){$('start').hidden=on;$('main').hidden=$('nav').hidden=!on}
+async function open(){if(!L.id){show(false);meter();return}show(true);view('chat');try{put(await call('getState',L.id,L.token))}catch(e){if(why(e)==='AUTH'){L.id=L.token='';keep();show(false);$('rm').textContent='記録が見つかりません。もう一度始めてください。'}else{err='記録を読み込めませんでした。ページを開き直してください。';log()}}}
+async function direct(ms){let last='';for(const m of MODELS){const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':L.key},body:JSON.stringify({contents:ms.map(x=>({role:x.role,parts:[{text:x.text}]})),generationConfig:{maxOutputTokens:8192}})});
+ if([404,429,503].includes(r.status)){last='Geminiの無料枠を使い切ったか、混み合っています。';continue}if(!r.ok)throw Error([400,401,403].includes(r.status)?'自分のAPIキーを確認してください。':'Geminiでエラーが起きました。');
+ const c=(await r.json()).candidates?.[0],t=(c?.content?.parts||[]).filter(p=>!p.thought&&p.text).map(p=>p.text).join('');if(!t)throw Error('Geminiが回答を返しませんでした。言い方を変えて試してください。');return t}throw Error(last)}
+async function send(q){q=q.trim();if(!q||busy||!S)return;err='';busy=true;$('go').disabled=true;$('t').value='';size();L.msgs.push({role:'user',text:q});log(true);
+ let ms=L.msgs.slice(-11);while(ms[0].role==='model')ms=ms.slice(1);
+ try{if(L.key){const t=await direct(ms);L.msgs.push({role:'model',text:t});busy=false;log();try{put(await call('record',L.id,L.token))}catch(e){err='回答は届きましたが、電力を記録できませんでした：'+why(e)}}
+  else{const r=await call('ask',L.id,L.token,ms);L.msgs.push({role:'model',text:r.text});put(r.state)}}
+ catch(e){L.msgs.pop();$('t').value=q;size();err=why(e)==='AUTH'?'記録が見つかりません。ページを開き直してください。':why(e)}
+ busy=false;$('go').disabled=false;keep();log();const qs=document.querySelectorAll('.q');err?$('log').scrollTop=1e9:qs[qs.length-1]?.scrollIntoView({block:'start'})}
+const size=()=>{const t=$('t');t.style.height='auto';t.style.height=t.scrollHeight+3+'px'};
+$('t').oninput=size;$('f').onsubmit=e=>{e.preventDefault();send($('t').value)};
+$('t').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!matchMedia('(pointer:coarse)').matches){e.preventDefault();send($('t').value)}};
+$('log').onclick=e=>{if(e.target.dataset.q)send(e.target.dataset.q)};
+$('nav').onclick=async e=>{const v=e.target.dataset.v;if(v){view(v);if(v==='side')refresh()}};
+const refresh=async()=>{if(L.id&&!busy&&!document.hidden)try{const s=await call('getState',L.id,L.token);if(!busy)put(s)}catch{}};setInterval(refresh,60000);
+$('seg').onclick=e=>{if(e.target.dataset.r&&S){R=e.target.dataset.r;side()}};
+$('reg').onsubmit=async e=>{e.preventDefault();const b=e.submitter||$('reg').querySelector('button');b.disabled=true;$('rm').textContent='';try{const r=await call('register',$('nick').value,$('inv').value);L={id:r.id,token:r.token,msgs:[]};const ok=keep();await open();if(!ok){err='このブラウザでは記録を覚えておけません。設定の「別の端末に引き継ぐ」でコードを控えてください。';log()}}catch(x){$('rm').textContent=why(x)}b.disabled=false};
+$('res').onsubmit=async e=>{e.preventDefault();const[i,k]=$('tc').value.trim().split('.');try{await call('getState',i,k);L={id:i,token:k,msgs:[]};keep();$('tc').value='';open()}catch(x){$('rm').textContent=why(x)==='AUTH'?'引き継ぎコードが正しくありません。':why(x)}};
+$('rn').onsubmit=async e=>{e.preventDefault();try{put(await call('rename',L.id,L.token,$('nn').value));$('sm').textContent='変更しました。'}catch(x){$('sm').textContent=why(x)}};
+$('clr').onclick=()=>{if(busy)return;L.msgs=[];err='';keep();view('chat');$('t').focus()};
+$('kf').onsubmit=e=>{e.preventDefault();const v=$('key').value.trim();if(!v)return;L.key=v;$('key').value='';$('sm').textContent=keep()?'自分のAPIキーを使います。':'保存できないため、このページを閉じるまで使います。';side()};
+$('kd').onclick=()=>{delete L.key;keep();$('sm').textContent='キーを消しました。';side()};
+$('cp').onclick=async()=>{$('my').value=L.id+'.'+L.token;$('my').select();try{await navigator.clipboard.writeText($('my').value);$('cp').textContent='コピーしました'}catch{$('cp').textContent='上のコードをコピーしてください'}};
+let arm=0;$('bye').onclick=async()=>{if(Date.now()-arm>5000){arm=Date.now();$('bye').textContent='もう一度押すと消えます';setTimeout(()=>$('bye').textContent='記録を消す',5000);return}try{await call('leave',L.id,L.token);L={msgs:[]};S=null;keep();open()}catch(x){$('sm').textContent=why(x)}};
+open();
+}</script></body></html>

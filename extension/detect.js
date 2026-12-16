@@ -1,22 +1,320 @@
 // 質問を送ったことを、画面の変化だけで見分ける（2026年12月の実際のGeminiで測って決めた）。
-// 質問直後は「質問の数 > 回答の数」になる。過去の会話を開いたときも一瞬同じになるので、送信操作と組で見る。
-// 読むのは要素の個数と、入力欄が空かどうかだけ。文章は保存も送信もしない。
-function watchGemini(onAsk) {
+// 同意前（Phase 1）: 読むのは要素の個数と入力欄が空かどうかだけ。文字数も数えない。
+// 同意後（Phase 2 / e1）: 文字数（日本語/それ以外）だけをメモリ上で数え、文字列はその場で捨てる。
+// 表示名の対応表（仕様 2.2。実機変更時はここだけ直せば FV を変えずに済む）
+var GM_DETECT = {
+  MODEL_RULES: [
+    ['lite', /lite|ライト/i],
+    ['pro', /pro|プロ/i],
+    ['flash', /flash|fast|高速/i]
+  ],
+  THINK_RULES: [
+    ['research', /deep\s*research|リサーチ/i],
+    ['high', /deep\s*think|じっくり/i],
+    ['std', /thinking|思考/i]
+  ],
+  MODEL_SELECTORS: [
+    '[data-test-id="bard-mode-menu-button"]',
+    'bard-mode-switcher button',
+    '.logo-pill-btn',
+    '[data-test-id="model-selector"]',
+    '.model-picker-button',
+    'button[aria-label*="モデル"]',
+    'button[aria-label*="Model"]'
+  ],
+  TOOL_SELECTORS: [
+    '[data-test-id="toolbox-drawer-button"][aria-pressed="true"]',
+    '.selected-tool-chip',
+    '.tool-chip',
+    'button[aria-pressed="true"]'
+  ],
+  STOP_SELECTORS: [
+    'button[aria-label*="停止"]',
+    'button[aria-label*="Stop"]',
+    '[data-test-id="stop-button"]',
+    '.stop-icon',
+    'mat-icon[data-mat-icon-name="stop"]'
+  ],
+  THOUGHT_SELECTORS: [
+    'model-thoughts',
+    '.model-thoughts',
+    '[data-test-id*="thought"]',
+    '[aria-label*="思考"]',
+    '[aria-label*="Thinking"]'
+  ],
+  RESPONSE_TEXT_SELECTORS: [
+    'message-content',
+    '.model-response-text',
+    '.markdown'
+  ],
+  FILE_SELECTORS: 'uploader-file-preview, .file-preview-container, [data-test-id="file-preview"], .attachment-preview',
+  // 生成物専用セレクタのみ数え、不明・汎用要素は数えない側に倒す
+  IMAGE_SELECTORS: 'generated-image img, .generated-image img, [data-test-id*="generated-image"] img',
+  VIDEO_SELECTORS: 'generated-video video, .generated-video video, [data-test-id*="generated-video"] video',
+
+  parseModelAndThink(labelText, extraText) {
+    const label = String(labelText || '');
+    const thinkText = label + ' ' + String(extraText || '');
+    let model = 'unk';
+    for (const [m, re] of GM_DETECT.MODEL_RULES) {
+      if (re.test(label)) { model = m; break; }
+    }
+    let think = 'unk';
+    for (const [t, re] of GM_DETECT.THINK_RULES) {
+      if (re.test(thinkText)) { think = t; break; }
+    }
+    if (think === 'unk' && model === 'flash') think = 'off';
+    return { model, think };
+  },
+
+  // 回答要素から文字数（本文保持なし）・思考要素・生成画像（枚数・寸法）・動画（本数・秒数）を抽出
+  inspectResponse(respEl, ge) {
+    const est = ge || (typeof GE !== 'undefined' ? GE : null);
+    if (!respEl || !est) return { outChars: null, images: 0, imageDims: [], videos: 0, videoSec: null, hasThought: false };
+    const hasThought = GM_DETECT.THOUGHT_SELECTORS.some(sel => !!respEl.querySelector(sel));
+
+    // 回答本文の文字数のみカウント（思考プロセス欄は除外）
+    let ja = 0, other = 0, foundContent = false;
+    const thoughtEls = new Set(respEl.querySelectorAll(GM_DETECT.THOUGHT_SELECTORS.join(',')));
+    for (const sel of GM_DETECT.RESPONSE_TEXT_SELECTORS) {
+      const nodes = respEl.querySelectorAll(sel);
+      if (nodes.length > 0) {
+        foundContent = true;
+        for (const node of nodes) {
+          let insideThought = false;
+          for (const th of thoughtEls) { if (th.contains && th.contains(node)) { insideThought = true; break; } }
+          if (insideThought) continue;
+          const c = est.countChars(node.textContent || '');
+          ja += c.ja;
+          other += c.other;
+        }
+        break;
+      }
+    }
+    if (!foundContent) {
+      const c = est.countChars(respEl.textContent || '');
+      ja = c.ja;
+      other = c.other;
+    }
+
+    // 生成画像の枚数と寸法（生成物専用セレクタのみ。汎用 img は拾わない。URL・alt は読まない）
+    const imgSet = new Set();
+    for (const img of respEl.querySelectorAll(GM_DETECT.IMAGE_SELECTORS)) {
+      if (img.closest && img.closest('button, .avatar, [class*="icon"]')) continue;
+      imgSet.add(img);
+    }
+    const imageDims = [];
+    for (const img of imgSet) {
+      imageDims.push({ w: img.naturalWidth || img.clientWidth || 0, h: img.naturalHeight || img.clientHeight || 0 });
+    }
+
+    // 生成動画の本数と秒数（生成物専用セレクタのみ）
+    const vidSet = new Set(respEl.querySelectorAll(GM_DETECT.VIDEO_SELECTORS));
+    let totalSec = 0, hasSec = false;
+    for (const v of vidSet) {
+      if (typeof v.duration === 'number' && Number.isFinite(v.duration) && v.duration > 0) {
+        totalSec += v.duration;
+        hasSec = true;
+      }
+    }
+
+    return {
+      outChars: (ja + other > 0 || imgSet.size > 0 || vidSet.size > 0) ? { ja, other } : null,
+      images: imgSet.size,
+      imageDims,
+      videos: vidSet.size,
+      videoSec: hasSec ? Math.round(totalSec * 10) / 10 : null,
+      hasThought
+    };
+  }
+};
+
+function watchGemini(onAsk, opts) {
+  opts = opts || {};
+  const isOptedIn = typeof opts.isOptedIn === 'function' ? opts.isOptedIn : () => false;
+  const onAsk2 = typeof opts.onAsk2 === 'function' ? opts.onAsk2 : null;
+  const onDone2 = typeof opts.onDone2 === 'function' ? opts.onDone2 : null;
+
   const count = s => document.querySelectorAll(s).length;
   const now = () => ({ u: count('user-query'), m: count('model-response'), path: location.pathname });
   const editor = () => document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"]');
   const filled = () => { const e = editor(); return !!e && e.textContent.trim() !== ''; };
-  let g = null, weak = 0;                       // g: まだ数えていない操作
-  const arm = strong => {
+  const makeEid = () => (typeof crypto !== 'undefined' && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : 'e-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+
+  // 画面上の部品ラベルだけからモデル・思考レベルを読み取る（表示名そのものは送らない）
+  function readModelAndThink() {
+    let label = '';
+    for (const sel of GM_DETECT.MODEL_SELECTORS) {
+      const el = document.querySelector(sel);
+      if (el && el.textContent && el.textContent.trim()) {
+        label = el.textContent.trim().slice(0, 80);
+        break;
+      }
+    }
+    let extra = '';
+    for (const sel of GM_DETECT.TOOL_SELECTORS) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (el.closest && el.closest('#gemini-power-meter')) continue;
+        const t = el.textContent && el.textContent.trim();
+        if (t && t.length <= 40) extra += ' ' + t;
+      }
+    }
+    return GM_DETECT.parseModelAndThink(label, extra);
+  }
+
+  function readFiles() {
+    return Math.min(10, count(GM_DETECT.FILE_SELECTORS));
+  }
+
+  function isStopVisible() {
+    for (const sel of GM_DETECT.STOP_SELECTORS) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (el.closest && el.closest('#gemini-power-meter')) continue;
+        if (el.offsetParent !== null) return true;
+      }
+    }
+    return false;
+  }
+
+  const activeWatchers = new Set();
+  const stopOutputWatchers = () => {
+    for (const stopW of activeWatchers) stopW();
+    activeWatchers.clear();
+  };
+
+  function startOutputWatch(eid, preM, basePath, initThink) {
+    if (!onDone2 || typeof GE === 'undefined' || !isOptedIn()) return;
+    const startMs = Date.now();
+    const maxMs = initThink === 'research' ? 600000 : 180000;
+    const baseConvMatch = /\/(app|gem\/[^/]+)\/(\w+)/.exec(basePath);
+    const baseConvId = baseConvMatch ? baseConvMatch[2] : null;
+    let lastSig = '';
+    let stableSec = 0;
+    let lastInfo = null;
+    let sawResponse = false;
+
+    const finish = partial => {
+      clearInterval(iv);
+      activeWatchers.delete(stopWatch);
+      if (!isOptedIn()) return;
+      const genMs = Math.max(0, Date.now() - startMs);
+      const info = lastInfo || { outChars: null, images: 0, imageDims: [], videos: 0, videoSec: null, hasThought: false };
+      const payload = {
+        outChars: info.outChars,
+        images: info.images,
+        imageDims: info.imageDims,
+        videos: info.videos,
+        videoSec: info.videoSec,
+        genMs,
+        partial: !!partial
+      };
+      if (info.hasThought && (initThink === 'unk' || initThink === 'off')) {
+        payload.think = 'std';
+      }
+      onDone2(eid, payload);
+    };
+
+    const stopWatch = () => { clearInterval(iv); };
+    activeWatchers.add(stopWatch);
+
+    const iv = setInterval(() => {
+      // 同意が取り消されたら出力監視も即座に止める（文字数読み取り・done2送信をしない）
+      if (!isOptedIn()) {
+        clearInterval(iv);
+        activeWatchers.delete(stopWatch);
+        return;
+      }
+      // 別の会話へ移動したら打ち切り
+      const curMatch = /\/(app|gem\/[^/]+)\/(\w+)/.exec(location.pathname);
+      if (baseConvId && curMatch && curMatch[2] !== baseConvId) {
+        finish(true);
+        return;
+      }
+
+      const resps = document.querySelectorAll('model-response');
+      const stopping = isStopVisible();
+      let target = null;
+      if (resps.length > preM) {
+        target = resps[resps.length - 1];
+        sawResponse = true;
+      } else if (resps.length > 0 && (stopping || sawResponse)) {
+        // 再生成など model-response の総数が変わらないケース
+        target = resps[resps.length - 1];
+        sawResponse = true;
+      }
+
+      if (target) {
+        const info = GM_DETECT.inspectResponse(target);
+        lastInfo = info;
+        const sig = `${info.outChars ? info.outChars.ja : -1}:${info.outChars ? info.outChars.other : -1}:${info.images}:${info.videos}`;
+        if (sig === lastSig && (info.outChars !== null || info.images > 0 || info.videos > 0)) {
+          if (!stopping) stableSec++;
+          else stableSec = 0;
+        } else {
+          lastSig = sig;
+          stableSec = 0;
+        }
+        if (stableSec >= 3 && !stopping) {
+          finish(false);
+          return;
+        }
+      }
+
+      if (Date.now() - startMs >= maxMs) {
+        finish(true);
+      }
+    }, 1000);
+  }
+
+  let g = null, weak = 0; // g: まだ数えていない操作
+
+  const arm = (strong, captureInput) => {
     if (!strong && g && g.strong && Date.now() - g.t < 5000) return;
     clearTimeout(weak); weak = 0;
-    const me = g = { ...now(), strong, t: Date.now(), had: filled() };
-    if (strong) setTimeout(() => {              // 予備: Geminiの部品名が変わって個数を数えられないとき
+    const had = filled();
+    let feat = null;
+    // 同意済み（e1）かつ GE が読み込まれている場合のみ特徴量を抽出。未同意なら文字数を数えない（F-1）
+    if (isOptedIn() && typeof GE !== 'undefined') {
+      const mt = readModelAndThink();
+      const files = readFiles();
+      let inChars = null;
+      if (captureInput) {
+        const e = editor();
+        if (e && had) {
+          inChars = GE.countChars(e.textContent || '');
+        } else if (files > 0) {
+          inChars = { ja: 0, other: 0 };
+        }
+      }
+      feat = { model: mt.model, think: mt.think, inChars, files };
+    }
+    const me = g = { ...now(), strong, t: Date.now(), had, feat };
+    if (strong) setTimeout(() => { // 予備: Geminiの部品名が変わって個数を数えられないとき
       if (g === me && me.had && !filled() && !count('user-query')) hit('backup');
     }, 5000);
     check();
   };
-  const hit = how => { g = null; clearTimeout(weak); weak = 0; onAsk(how); };
+
+  const hit = how => {
+    const snap = g;
+    g = null; clearTimeout(weak); weak = 0;
+    if (isOptedIn() && onAsk2 && typeof GE !== 'undefined') {
+      const eid = makeEid();
+      const isBackup = how === 'backup';
+      const f = isBackup
+        ? { model: 'unk', think: 'unk', inChars: null, files: 0, backup: true }
+        : (snap && snap.feat ? snap.feat : { ...readModelAndThink(), inChars: null, files: readFiles() });
+      onAsk2(eid, how, f);
+      if (!isBackup) {
+        startOutputWatch(eid, snap ? snap.m : count('model-response'), snap ? snap.path : location.pathname, f.think);
+      }
+      return;
+    }
+    onAsk(how);
+  };
+
   const waiting = n => n.u - n.m > g.u - g.m;
   function check() {
     if (!g) return;
@@ -32,21 +330,40 @@ function watchGemini(onAsk) {
     if (!ok) { clearTimeout(weak); weak = 0; }
     else if (!weak) weak = setTimeout(() => { weak = 0; if (g && !g.strong && waiting(now())) hit('button'); }, 800);
   }
+
   const key = e => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target.closest?.('.ql-editor') && filled()) arm(true);
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target.closest?.('.ql-editor') && filled()) {
+      arm(true, true);
+    }
   };
   const click = e => {
     if (e.composedPath?.().some(el => el?.id === 'gemini-power-meter')) return;
     const t = e.target; if (!t.closest) return;
-    if (t.closest('.send-button, [data-test-id="send-button-container"]')) { if (filled() || count('uploader-file-preview, .file-preview-container')) arm(true); return; }
-    if (t.closest('[data-test-id="regenerate-option"]')) { arm(true); return; }
-    if (t.closest('a[href], nav, [data-test-id="conversation"], bard-sidenav, side-navigation-v2, .ql-editor')) { if (g && !g.strong) g = null; return; }
-    if (t.closest('.follow-up-button, follow-up')) { arm(true); return; }   // 回答の下に出る候補
-    arm(false);
+    if (t.closest('.send-button, [data-test-id="send-button-container"]')) {
+      if (filled() || count(GM_DETECT.FILE_SELECTORS)) arm(true, true);
+      return;
+    }
+    if (t.closest('[data-test-id="regenerate-option"]')) { arm(true, false); return; }
+    if (t.closest('a[href], nav, [data-test-id="conversation"], bard-sidenav, side-navigation-v2, .ql-editor')) {
+      if (g && !g.strong) g = null;
+      return;
+    }
+    if (t.closest('.follow-up-button, follow-up')) { arm(true, false); return; } // 回答の下に出る候補（IN不明）
+    arm(false, false);
   };
+
   addEventListener('keydown', key, true);
   addEventListener('click', click, true);
   const mo = new MutationObserver(check);
   mo.observe(document.documentElement, { childList: true, subtree: true });
-  return () => { removeEventListener('keydown', key, true); removeEventListener('click', click, true); mo.disconnect(); };
+  const stopAll = () => {
+    removeEventListener('keydown', key, true);
+    removeEventListener('click', click, true);
+    mo.disconnect();
+    stopOutputWatchers();
+  };
+  stopAll.stopOutputWatchers = stopOutputWatchers;
+  return stopAll;
 }
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { GM_DETECT, watchGemini };

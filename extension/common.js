@@ -1,12 +1,104 @@
 // 根拠: Elsworth et al. (Google, 2025) 表2。質問1回あたりの中央値
 var GM = {
   wh: 0.24, co2: 0.03, water: 0.26,
+  CV: 1,
   api: 'https://script.google.com/macros/s/AKfycbyOkJlWK38_y4-VEzndgFDyyqXlStvHOI5yqixAD5JZ5Vmdc2dKjvI5aW6cAWfCr-4/exec',
-  day(n = 0) { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n);
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); },
+  day(n = 0) {
+    const d = new Date();
+    d.setHours(12, 0, 0, 0);
+    d.setDate(d.getDate() - n);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  },
+  // Phase 2 (e1) 用の JST (Asia/Tokyo) 日付文字列
+  jstDay(n = 0) {
+    const d = new Date(Date.now() + 9 * 36e5 - n * 864e5);
+    return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+  },
   fmt(v, d = 2) { return v.toLocaleString('ja-JP', { minimumFractionDigits: d, maximumFractionDigits: d }); },
+  sig2Val(v) {
+    if (!(v > 0)) return '0';
+    return Number(v.toPrecision(2)).toLocaleString('ja-JP', { maximumFractionDigits: 6 });
+  },
+  co2FromWh(wh) { return wh * (GM.co2 / GM.wh); },
+  waterFromWh(wh) { return wh * (GM.water / GM.wh); },
+  // オプトイン状態（cv >= 1 で同意済み）
+  optedIn(o) { return !!(o && Number(o.cv) >= 1); },
+  // e1 表示・記録が有効か（サーバー緊急停止 cfg.e1 === false でない）
+  e1Enabled(o) { return GM.optedIn(o) && o?.state2?.cfg?.e1 !== false; },
+  // 今日の e1 日別集計（ローカル ed とサーバー state2 + 未送信分を整合）
+  todayE1(o) {
+    const t = GM.jstDay(0);
+    const local = (o && o.ed && o.ed[t]) || { c: 0, w: 0, lo: 0, hi: 0, h: 0, man: 0, qm: [0, 0, 0, 0] };
+    const sDays = o?.state2?.me?.days;
+    const srv = Array.isArray(sDays) ? sDays.find(d => d.d === t) : null;
+    if (!srv) {
+      return {
+        c: local.c || 0,
+        w: local.w || 0,
+        lo: local.lo || 0,
+        hi: local.hi || 0,
+        h: local.h || 0,
+        man: local.man || 0,
+        qm: Array.isArray(local.qm) ? local.qm : [0, 0, 0, 0]
+      };
+    }
+    const accToday = o?.acc?.[t];
+    const outToday = o?.out?.days?.find(d => d.d === t);
+    const unsentC = (accToday?.c || 0) + (outToday?.c || 0);
+    const unsentW = (accToday?.w || 0) + (outToday?.w || 0);
+    const unsentH = (accToday?.h || 0) + (outToday?.h || 0);
+    const c = Math.max(local.c || 0, (srv.c || 0) + unsentC);
+    const w = Math.max(local.w || 0, (srv.w || 0) + unsentW);
+    const h = Math.max(local.h || 0, (srv.h || 0) + unsentH);
+    return {
+      c,
+      w,
+      lo: local.lo || 0,
+      hi: local.hi || 0,
+      h,
+      man: local.man || 0,
+      qm: Array.isArray(local.qm) ? local.qm : [0, 0, 0, 0]
+    };
+  },
+  // 直近7日間のローカル e1 集計（不明率監視 F-10 / V-8 用）
+  weekE1(o) {
+    const ed = (o && o.ed) || {};
+    let c = 0, w = 0, lo = 0, hi = 0, h = 0, modelUnk = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = ed[GM.jstDay(i)];
+      if (!d) continue;
+      c += d.c || 0;
+      w += d.w || 0;
+      lo += d.lo || 0;
+      hi += d.hi || 0;
+      h += d.h || 0;
+      modelUnk += (Array.isArray(d.qm) ? (d.qm[0] || 0) : 0);
+    }
+    return { c, w, lo, hi, h, modelUnk, modelUnkRate: c > 0 ? modelUnk / c : 0 };
+  },
+  // 未送信回数合計（v1 pending + v2 acc + v2 out）
+  pendingCount(o) {
+    if (!o) return 0;
+    let total = o.pending || 0;
+    if (o.acc && typeof o.acc === 'object') {
+      for (const k in o.acc) total += (o.acc[k]?.c || 0);
+    }
+    if (o.out && Array.isArray(o.out.days)) {
+      for (const d of o.out.days) total += (d?.c || 0);
+    }
+    return total;
+  },
+  // 改善率 R（整数 %、-50〜+50）からティアを算出（V-2）
+  tierFromR(r) {
+    if (typeof r !== 'number' || !Number.isFinite(r)) return { tier: '-', label: '計測中' };
+    if (r >= 20) return { tier: 'S', label: 'とてもスリム' };
+    if (r >= 5) return { tier: 'A', label: 'スリム' };
+    if (r >= -10) return { tier: 'B', label: '安定ペース' };
+    return { tier: 'C', label: '基準より多め' };
+  },
   // 参加中はサーバーの記録＋未送信分、参加前はこのブラウザの記録
   today(o) {
+    if (GM.e1Enabled(o)) return GM.todayE1(o).c;
     const s = o.me && o.state, t = GM.day();
     if (!s) return (o.days || {})[t] || 0;
     const x = s.days.find(d => d.d === t);
@@ -78,7 +170,7 @@ var GM = {
     if (pct > 0) return `${pct}%スリム`;
     return `+${-pct}%`;
   },
-  // 参加中の全メンバー（未送信分反映済み）と今週のチーム合計を返す
+  // 参加中の全メンバー（未送信分反映済み）と今週のチーム合計を返す（v1 用）
   team(o) {
     if (!(o.me && o.state && Array.isArray(o.state.rank))) return null;
     const pend = o.pending || 0;
@@ -94,3 +186,4 @@ var GM = {
     return { members, me, weekTotal, count: members.length };
   }
 };
+if (typeof module !== 'undefined' && module.exports) module.exports = GM;

@@ -2,7 +2,7 @@
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;width:380px;font:14px/1.5 "Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;color:#191710;background:#fff}
 header{background:#ffd41f;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
-header b{font-size:36px;line-height:1.1;font-variant-numeric:tabular-nums}
+header b{font-size:32px;line-height:1.1;font-variant-numeric:tabular-nums}
 header small{font-size:15px;margin-left:4px}
 header div:last-child{text-align:right}
 main{padding:14px 16px 16px}
@@ -10,6 +10,10 @@ h2{font-size:15px;margin:0}
 p{margin:0}
 .s{color:#5c5848;font-size:12.5px;line-height:1.45}
 .er{color:#b3180f;font-weight:700;font-size:13px;margin-bottom:10px}
+.warn{background:#fff3cd;color:#664200;border-radius:8px;padding:7px 10px;font-size:12.5px;line-height:1.45;margin-top:6px}
+.heavy{background:#f6f3e8;border-radius:8px;padding:7px 10px;font-size:13px;font-weight:700;display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+.consent{background:#faf8f0;border:1.5px solid #191710;border-radius:10px;padding:10px 12px;margin-bottom:12px;display:grid;gap:7px;font-size:12.5px;line-height:1.5}
+.consent-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
 button{min-height:38px;border:1.5px solid #191710;border-radius:7px;background:#fff;color:#191710;font:inherit;font-weight:700;cursor:pointer;padding:5px 12px}
 button:hover{background:#f6f3e8}
 button:disabled{opacity:.45}
@@ -31,6 +35,8 @@ dd{margin:0;font-size:20px;font-weight:700;line-height:1.3;font-variant-numeric:
 .card .big{font-size:21px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
 .card .big small{font-size:12px;margin-left:2px}
 .card .val{font-size:14px;font-weight:700;line-height:1.35}
+.team-goal{background:#f6f3e8;border-radius:9px;padding:10px 12px;margin-bottom:10px;display:grid;gap:5px}
+.team-goal-h{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;font-weight:700}
 .cmp{background:#faf8f0;border:1px solid #e6e1d0;border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.5;margin-bottom:12px}
 .rk-head{display:grid;gap:2px}
 ol{list-style:none;margin:8px 0 0;padding:0;max-height:220px;overflow-y:auto}
@@ -51,20 +57,35 @@ li.me{background:#fff9db;border-radius:6px}
 .bar i[data-t="A"]{background:#0b6b7a}
 .bar i[data-t="B"]{background:#c98a00}
 .bar i[data-t="C"]{background:#b85a24}
+.bar i.team{background:#146c43}
 details{border-top:1px solid #dcd7c4;margin-top:12px}
 summary{font-weight:700;cursor:pointer;padding:9px 0}
 details[open]{padding-bottom:6px}
+.about-list{margin:4px 0 0;padding-left:18px;font-size:12.5px;color:#333026;line-height:1.5;display:grid;gap:4px}
 a{color:inherit}
 .chk{display:flex;gap:8px;align-items:center;margin-top:8px}
 .note{margin-top:10px;padding-top:8px;border-top:1px solid #e6e1d0;color:#5c5848;font-size:12px;line-height:1.45}
 </style></head><body>
 <header>
-  <div>今日の消費電力<br><b><span id="wh">0.00</span><small>Wh</small></b></div>
+  <div><span id="hdrLabel">今日の消費電力（推定）</span><br><b><span id="wh">0.00</span><small>Wh</small></b></div>
   <div><span id="cnt"></span><br><span class="s" id="ex" style="color:#4b4416"></span></div>
 </header>
 <main>
+  <section class="consent" id="consent" hidden>
+    <p>新しい版では、推定の精度を上げるために、質問と回答の<strong>文字数</strong>を数えます。数えるのは文字の数（日本語とそれ以外）だけで、文章そのものは保存も送信もしません。サーバーに送るのは、1日ごとの回数と推定Whの合計、読み取れなかった項目の件数です。</p>
+    <p>ランキングは自分で記録した値にもとづくもので、成績や賞品には結び付けません。いつでも設定から元に戻せます。元に戻すと、今まで通り回数だけで数えます。</p>
+    <div class="consent-act">
+      <button type="button" class="k" id="btnOptIn">くわしい推定を使う</button>
+      <button type="button" id="btnKeepV1">今まで通りにする</button>
+    </div>
+  </section>
+
   <section id="tt">
     <h2>今日の電力を家の電気にすると</h2>
+    <p class="s" id="range" hidden></p>
+    <div class="heavy" id="heavy" hidden><span>画像・動画（別枠）</span><span id="heavyVal"></span></div>
+    <p class="warn" id="modelWarn" hidden>モデルを読み取れていません。推定の幅が広がっています</p>
+    <p class="s" id="modelUnk" hidden></p>
     <dl>
       <div class="y"><dt>電気代</dt><dd id="hy"></dd></div>
       <div><dt>エアコン</dt><dd id="ha"></dd></div>
@@ -76,7 +97,7 @@ a{color:inherit}
 
   <section id="out">
     <h2>みんなの記録に参加する</h2>
-    <p class="s">最初の1回だけ。あとは質問するたびに自動で記録され、今週のみんなの合計や自分の過去ペース比が見られます。</p>
+    <p class="s">最初の1回だけ。あとは質問するたびに自動で記録され、自分の基準との比較やチーム目標が見られます。</p>
     <form id="join">
       <label for="nick">ニックネーム（20文字まで）</label>
       <input id="nick" maxlength="20" autocomplete="off" required>
@@ -84,7 +105,7 @@ a{color:inherit}
       <input id="inv" autocomplete="off">
       <button class="k">参加する</button>
     </form>
-    <p class="s" style="margin-top:6px">ニックネームと質問した回数が、参加者全員に見えます。質問の文章は送りません。</p>
+    <p class="s" id="joinNote" style="margin-top:6px">他の参加者に見えるのは、5人以上そろったときのニックネームと改善率・順位だけです。回数や消費電力の量は返しません。文字数だけを数え、本文は保存も送信もしません。</p>
     <details>
       <summary>前の記録とつなげる</summary>
       <form id="link">
@@ -96,14 +117,19 @@ a{color:inherit}
   </section>
 
   <section id="in" hidden>
-    <div class="sum">
-      <div class="card">
+    <div class="team-goal" id="teamGoal" hidden>
+      <div class="team-goal-h"><span id="tgTitle">チーム目標 −10%</span><span id="tgNow"></span></div>
+      <div class="bar"><i class="team" id="tgBar"></i></div>
+      <p class="s" id="tgNote"></p>
+    </div>
+    <div class="sum" id="sumV1">
+      <div class="card" id="teamCard">
         <h3>チーム合計（今週）</h3>
         <div class="big"><span id="twh">0.00</span><small>Wh</small></div>
         <span class="s" id="tsub"></span>
       </div>
-      <div class="card">
-        <h3>自分の先週比</h3>
+      <div class="card" id="meCard">
+        <h3 id="meCardTitle">自分の先週比</h3>
         <div><span class="tier" id="mtier" data-t="-">計測中</span></div>
         <div class="val" id="mpace">計測中</div>
         <span class="s" id="mweek"></span>
@@ -111,16 +137,30 @@ a{color:inherit}
     </div>
     <p class="cmp" id="cmp"></p>
     <div class="rk-head">
-      <h2>スリム度ランキング（今週の過去比）</h2>
-      <p class="s">今週の回数が、各自の前の23日平均よりどれだけスリムかで並べています。週5回未満や記録蓄積中は「計測中」として下に表示されます。</p>
+      <h2 id="rkTitle">省エネ改善率ランキング（今週）</h2>
+      <p class="s" id="rkDesc">自分の基準と比べた改善率で並べています。自己申告の値で、評価や賞品には結び付けません。</p>
     </div>
+    <p class="s" id="rkEmpty" style="margin-top:8px" hidden></p>
     <ol id="rk"></ol>
     <p class="s" id="sy" style="margin-top:6px"></p>
   </section>
 
   <details>
+    <summary>この数値について</summary>
+    <ul class="about-list">
+      <li>表示する Wh は相対的な目安で、実測値ではありません。標準的な質問（Flash・思考なし）を Google 公表の中央値 0.24 Wh に合わせています。</li>
+      <li>モデル係数（Lite 0.5 / Flash 1.0 / Pro 3.0 / 不明 0.8）、出力は入力の25倍の重み、思考トークンは固定値（標準 1,000 / 深い思考 4,000 / Deep Research 20,000）で推定しています。</li>
+      <li>文字数は日本語 約1文字=1トークン、その他 約4文字=1トークンで換算し、画像・動画生成はランキング外の別枠で表示します。</li>
+      <li>基準値（E_base）は記録開始の翌日から14日間（利用日5日・20回以上、不足時は最長28日）の1利用日あたり推定Whで固定します。</li>
+      <li>回数だけの旧データとは中身と単位が異なるため、新しい推定式では旧データを基準に使わず、改めて14日間で基準をつくります。</li>
+      <li>エアコンは 500 W、照明は 8 W、スマホ電池は 15 Wh として計算しています。CO2（0.03 g）・水（0.26 mL）は 0.24 Wh あたりとして Wh に比例換算しています。</li>
+    </ul>
+  </details>
+
+  <details>
     <summary>設定</summary>
     <button id="plus">スマホなどで質問した分を＋1回</button>
+    <label class="chk"><input type="checkbox" id="optin">くわしい推定（文字数を数える）</label>
     <label class="chk"><input type="checkbox" id="show">Geminiの画面にメーターを出す</label>
     <form id="rf">
       <label for="rate">電気料金（1 kWhあたりの円）</label>
@@ -138,10 +178,9 @@ a{color:inherit}
         <button id="bye">ランキングから抜けて記録を消す</button>
       </div>
     </div>
-    <p class="s" style="margin-top:8px">質問1回を0.24 Whとした推定値です。Googleの論文（2025年）の、テキスト質問の中央値を使っています。画像生成や長い質問でも同じ値です。エアコンは500 W（6〜8畳の暖房の目安）、照明は8 W、スマホの電池は15 Whとして計算しています。</p>
   </details>
   <p class="s" id="last" style="margin-top:8px"></p>
-  <p class="note">PC Web版のみの推定値です。質問の中身は読み取りません。</p>
+  <p class="note" id="footNote">PC Web版のみの推定値です。質問の中身は読み取りません。</p>
 </main>
-<script src="common.js"></script><script src="home.js"></script><script src="popup.js"></script>
+<script src="common.js"></script><script src="estimator.js"></script><script src="home.js"></script><script src="popup.js"></script>
 </body></html>

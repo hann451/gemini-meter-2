@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Gemini電力メーター",
+  "version": "2.2.0",
+  "description": "Geminiに質問するたびに消費電力の推定値を自動で記録し、みんなと比べられます。質問の内容は読み取りません。",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "storage",
+    "alarms",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://gemini.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "common.js",
+        "home.js",
+        "detect.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Gemini電力メーター"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

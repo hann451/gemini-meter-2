@@ -20,6 +20,14 @@ describe('detect.js 監査修正 (指摘6・指摘7・同意取消時の監視�
     assert.deepEqual(GM_DETECT.parseModelAndThink('Pro', '思考ツール'), { model: 'pro', think: 'std' });
   });
 
+  it('スマホ画面の「Neon 高」等のモデル名＋思考レベル漢字を判定できる', () => {
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon 高', ''), { model: 'pro', think: 'high' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Hydrogen 低', ''), { model: 'flash', think: 'off' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Carbon 中', ''), { model: 'pro', think: 'std' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('高速', ''), { model: 'flash', think: 'off' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon', '高'), { model: 'pro', think: 'unk' });
+  });
+
   it('指摘6: 生成物専用セレクタのみ数え、汎用 img / video や不明セレクタは数えない', () => {
     const imgSels = GM_DETECT.IMAGE_SELECTORS.split(',').map(s => s.trim());
     const vidSels = GM_DETECT.VIDEO_SELECTORS.split(',').map(s => s.trim());

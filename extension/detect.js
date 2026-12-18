@@ -3,15 +3,23 @@
 // 同意後（Phase 2 / e1）: 文字数（日本語/それ以外）だけをメモリ上で数え、文字列はその場で捨てる。
 // 表示名の対応表（仕様 2.2。実機変更時はここだけ直せば FV を変えずに済む）
 var GM_DETECT = {
+  // 現行モデル名の写像（e1係数: lite=軽量, flash=Hydrogen相当, pro=Neon/Carbon相当）
   MODEL_RULES: [
-    ['lite', /lite|ライト/i],
-    ['pro', /pro|プロ/i],
-    ['flash', /flash|fast|高速/i]
+    ['lite', /lite|ライト|軽量/i],
+    ['pro', /\bpro\b|プロ|neon|ネオン|carbon|カーボン|argon/i],
+    ['flash', /flash|fast|高速|hydrogen|ハイドロゲン/i]
   ],
   THINK_RULES: [
     ['research', /deep\s*research|リサーチ/i],
-    ['high', /deep\s*think|じっくり/i],
-    ['std', /thinking|思考/i]
+    ['high', /deep\s*think|じっくり|xhigh/i],
+    ['std', /thinking|思考|medium|標準/i]
+  ],
+  // スマホ画面の「Neon 高」等の思考レベル漢字表記。ラベル内のみ・単独トークンのみ
+  // （「高速」の高などに誤反応しないよう前後を区切る）
+  LEVEL_RULES: [
+    ['high', /(^|[\s:：・])高($|[\s・])/],
+    ['std', /(^|[\s:：・])中($|[\s・])/],
+    ['off', /(^|[\s:：・])低($|[\s・])/]
   ],
   MODEL_SELECTORS: [
     '[data-test-id="bard-mode-menu-button"]',
@@ -62,6 +70,11 @@ var GM_DETECT = {
     let think = 'unk';
     for (const [t, re] of GM_DETECT.THINK_RULES) {
       if (re.test(thinkText)) { think = t; break; }
+    }
+    if (think === 'unk') {
+      for (const [t, re] of GM_DETECT.LEVEL_RULES) {
+        if (re.test(label)) { think = t; break; }
+      }
     }
     if (think === 'unk' && model === 'flash') think = 'off';
     return { model, think };
@@ -151,6 +164,18 @@ function watchGemini(onAsk, opts) {
       if (el && el.textContent && el.textContent.trim()) {
         label = el.textContent.trim().slice(0, 80);
         break;
+      }
+    }
+    // スマホ画面フォールバック: 既知セレクタで拾えない場合、画面上部の
+    // 短いボタン表示（例:「Neon 高」）からモデル名を含むものを探す
+    if (GM_DETECT.parseModelAndThink(label, '').model === 'unk') {
+      for (const el of document.querySelectorAll('button, [role="button"]')) {
+        if (el.closest && el.closest('#gemini-power-meter')) continue;
+        const t = el.textContent && el.textContent.trim();
+        if (!t || t.length > 30) continue;
+        const r = el.getBoundingClientRect && el.getBoundingClientRect();
+        if (r && (r.top < 0 || r.top > 240)) continue;
+        if (GM_DETECT.parseModelAndThink(t, '').model !== 'unk') { label = t; break; }
       }
     }
     let extra = '';

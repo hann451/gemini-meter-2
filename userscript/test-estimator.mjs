@@ -138,6 +138,10 @@ check('GM_DETECT.parseModelAndThink() が extension/detect.js と一致', () => 
     ['Pro', 'Deep Think'],
     ['Flash', 'Deep Research'],
     ['じっくり考える', ''],
+    ['Neon 高', ''],
+    ['Hydrogen 低', ''],
+    ['Carbon 中', ''],
+    ['高速', ''],
     ['', '']
   ];
   for (const [label, extra] of pairs) {
@@ -146,6 +150,18 @@ check('GM_DETECT.parseModelAndThink() が extension/detect.js と一致', () => 
       extDetect.parseModelAndThink(label, extra)
     );
   }
+});
+
+check('スマホ画面の「モデル名＋思考レベル漢字」を判定できる', () => {
+  const P = us.GM_DETECT.parseModelAndThink;
+  assert.deepEqual(plain(P('Neon 高', '')), { model: 'pro', think: 'high' });
+  assert.deepEqual(plain(P('Hydrogen 低', '')), { model: 'flash', think: 'off' });
+  assert.deepEqual(plain(P('Carbon 中', '')), { model: 'pro', think: 'std' });
+  assert.deepEqual(plain(P('Neon', '')), { model: 'pro', think: 'unk' });
+  // 「高速」の高に誤反応しない
+  assert.deepEqual(plain(P('高速', '')), { model: 'flash', think: 'off' });
+  // extraText の漢字レベルでは判定しない
+  assert.deepEqual(plain(P('Neon', '高')), { model: 'pro', think: 'unk' });
 });
 
 check('GAS API URL が extension/common.js と一致し chrome.* API 未使用', () => {

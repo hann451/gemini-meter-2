@@ -142,6 +142,8 @@ check('GM_DETECT.parseModelAndThink() が extension/detect.js と一致', () => 
     ['Hydrogen 低', ''],
     ['Carbon 中', ''],
     ['高速', ''],
+    ['Neon High', ''],
+    ['Neon高', 'Thinking'],
     ['', '']
   ];
   for (const [label, extra] of pairs) {
@@ -155,13 +157,19 @@ check('GM_DETECT.parseModelAndThink() が extension/detect.js と一致', () => 
 check('スマホ画面の「モデル名＋思考レベル漢字」を判定できる', () => {
   const P = us.GM_DETECT.parseModelAndThink;
   assert.deepEqual(plain(P('Neon 高', '')), { model: 'pro', think: 'high' });
-  assert.deepEqual(plain(P('Hydrogen 低', '')), { model: 'flash', think: 'off' });
+  assert.deepEqual(plain(P('Hydrogen 低', '')), { model: 'flash', think: 'unk' });
   assert.deepEqual(plain(P('Carbon 中', '')), { model: 'pro', think: 'std' });
-  assert.deepEqual(plain(P('Neon', '')), { model: 'pro', think: 'unk' });
+  assert.deepEqual(plain(P('Neon', '')), { model: 'pro', think: 'std' });
   // 「高速」の高に誤反応しない
   assert.deepEqual(plain(P('高速', '')), { model: 'flash', think: 'off' });
   // extraText の漢字レベルでは判定しない
-  assert.deepEqual(plain(P('Neon', '高')), { model: 'pro', think: 'unk' });
+  assert.deepEqual(plain(P('Neon', '高')), { model: 'pro', think: 'std' });
+  // 監査20261219 指摘1・2・5
+  assert.deepEqual(plain(P('Neon High', '')), { model: 'pro', think: 'high' });
+  assert.deepEqual(plain(P('Neon Low', '')), { model: 'pro', think: 'unk' });
+  assert.deepEqual(plain(P('Neon 高', 'Thinking')), { model: 'pro', think: 'high' });
+  assert.deepEqual(plain(P('Neon高', '')), { model: 'pro', think: 'high' });
+  assert.deepEqual(plain(P('Neon（高）', '')), { model: 'pro', think: 'high' });
 });
 
 check('GAS API URL が extension/common.js と一致し chrome.* API 未使用', () => {

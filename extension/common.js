@@ -98,7 +98,7 @@ var GM = {
   },
   // 参加中はサーバーの記録＋未送信分、参加前はこのブラウザの記録
   today(o) {
-    if (GM.e1Enabled(o)) return GM.todayE1(o).c;
+    if (GM.e1Enabled(o) && !o.v1Fallback) return GM.todayE1(o).c;
     const s = o.me && o.state, t = GM.day();
     if (!s) return (o.days || {})[t] || 0;
     const x = s.days.find(d => d.d === t);

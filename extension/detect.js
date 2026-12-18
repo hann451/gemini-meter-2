@@ -9,17 +9,23 @@ var GM_DETECT = {
     ['pro', /\bpro\b|プロ|neon|ネオン|carbon|カーボン|argon/i],
     ['flash', /flash|fast|高速|hydrogen|ハイドロゲン/i]
   ],
+  // 周辺テキスト（extra）で使ってよいのはツール名だけ。一般ボタンの「思考」等に引っ張られない
   THINK_RULES: [
     ['research', /deep\s*research|リサーチ/i],
-    ['high', /deep\s*think|じっくり|xhigh/i],
-    ['std', /thinking|思考|medium|標準/i]
+    ['high', /deep\s*think/i]
   ],
-  // スマホ画面の「Neon 高」等の思考レベル漢字表記。ラベル内のみ・単独トークンのみ
-  // （「高速」の高などに誤反応しないよう前後を区切る）
+  // ラベル内だけの思考キーワード
+  LABEL_THINK_RULES: [
+    ['high', /じっくり/],
+    ['std', /thinking|思考|標準/i]
+  ],
+  // 思考レベル表記。ラベル内のみ。「Neon高」「Neon（高）」も読むが、
+  // 直後が日本語文字なら単独トークンでない（「高速」の高・「中文」の中）とみなす。
+  // 「低 / Low」は思考なし(off)ではなく unk（代表0・上限に思考分を含む。監査20261219 指摘3）
   LEVEL_RULES: [
-    ['high', /(^|[\s:：・])高($|[\s・])/],
-    ['std', /(^|[\s:：・])中($|[\s・])/],
-    ['off', /(^|[\s:：・])低($|[\s・])/]
+    ['high', /(^|[^\u3040-\u9fff])高($|[^\u3040-\u9fff])|extra\s*high|xhigh|\bhigh\b/i],
+    ['std', /(^|[^\u3040-\u9fff])中($|[^\u3040-\u9fff])|\bmedium\b/i],
+    ['unk', /(^|[^\u3040-\u9fff])低($|[^\u3040-\u9fff])|\blow\b/i]
   ],
   MODEL_SELECTORS: [
     '[data-test-id="bard-mode-menu-button"]',
@@ -33,8 +39,7 @@ var GM_DETECT = {
   TOOL_SELECTORS: [
     '[data-test-id="toolbox-drawer-button"][aria-pressed="true"]',
     '.selected-tool-chip',
-    '.tool-chip',
-    'button[aria-pressed="true"]'
+    '.tool-chip[aria-pressed="true"]',
   ],
   STOP_SELECTORS: [
     'button[aria-label*="停止"]',
@@ -62,21 +67,34 @@ var GM_DETECT = {
 
   parseModelAndThink(labelText, extraText) {
     const label = String(labelText || '');
-    const thinkText = label + ' ' + String(extraText || '');
+    const extra = String(extraText || '');
     let model = 'unk';
     for (const [m, re] of GM_DETECT.MODEL_RULES) {
       if (re.test(label)) { model = m; break; }
     }
+    // 1) ツール名（Deep Research / Deep Think）は周辺テキストからも拾う
     let think = 'unk';
     for (const [t, re] of GM_DETECT.THINK_RULES) {
-      if (re.test(thinkText)) { think = t; break; }
+      if (re.test(label + ' ' + extra)) { think = t; break; }
     }
+    // 2) ラベルのレベル表記（高・中・低 / High・Medium・Low）を周辺テキストより優先
+    let explicitLevel = false;
     if (think === 'unk') {
       for (const [t, re] of GM_DETECT.LEVEL_RULES) {
+        if (re.test(label)) { think = t; explicitLevel = true; break; }
+      }
+    }
+    // 3) ラベル内の思考キーワード
+    if (think === 'unk' && !explicitLevel) {
+      for (const [t, re] of GM_DETECT.LABEL_THINK_RULES) {
         if (re.test(label)) { think = t; break; }
       }
     }
-    if (think === 'unk' && model === 'flash') think = 'off';
+    // 明示レベル（低/Low=unk）にはフォールバックを適用しない
+    if (!explicitLevel && think === 'unk') {
+      if (model === 'flash') think = 'off';
+      else if (model === 'pro') think = 'std';
+    }
     return { model, think };
   },
 
@@ -190,7 +208,9 @@ function watchGemini(onAsk, opts) {
   }
 
   function readFiles() {
-    return Math.min(10, count(GM_DETECT.FILE_SELECTORS));
+    // 入れ子のプレビュー要素を二重に数えないよう、最外側の要素だけ数える（監査20261219 指摘15）
+    const els = [...document.querySelectorAll(GM_DETECT.FILE_SELECTORS)];
+    return Math.min(10, els.filter(el => !els.some(other => other !== el && other.contains && other.contains(el))).length);
   }
 
   function isStopVisible() {

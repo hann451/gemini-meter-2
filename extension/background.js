@@ -6,7 +6,7 @@ let q = Promise.resolve(); // 保存の順番待ち
 const lock = f => { const r = q.then(f); q = r.catch(e => console.error(e)); return r; };
 
 const BACKOFF_MINS = [1, 2, 4, 8, 16, 30];
-const EV_EXPIRE_MS = 10 * 60 * 1000; // B-7: 10分で出力不明確定
+const EV_EXPIRE_MS = 12 * 60 * 1000; // B-7: research打ち切り(600秒)より長くし、done2確定を先に受け取る（監査20261219 指摘6）
 const ACC_AGE_MS = 5 * 60 * 1000;    // B-4(a): 最古事象から5分
 const ACC_COUNT_FLUSH = 20;          // B-4(b): 20回以上
 const MAX_BATCH_DAYS = 3;            // B-9
@@ -226,7 +226,7 @@ async function handleDone2(m) {
   });
 }
 
-// B-7: 10分以上未確定の ev を出力不明(F4)のまま確定して削除
+// B-7: 12分以上未確定の ev を出力不明(F4)のまま確定して削除
 async function expireEv(now = Date.now()) {
   await lock(async () => {
     const { ev } = await db.get('ev');
@@ -253,7 +253,7 @@ function accReadyToSeal(acc, ev, now, force) {
   for (const d in (acc || {})) {
     if (openDays.has(d)) continue;
     const x = acc[d];
-    if (!x || !(x.c > 0)) continue;
+    if (!x || !(x.c > 0 || x.h > 0)) continue;
     sealableDays++;
     count += x.c;
     if ((x.firstAt || 0) < oldest) oldest = x.firstAt || 0;
@@ -285,7 +285,7 @@ async function seal(force = false, now = Date.now()) {
       if (batchDays.length >= MAX_BATCH_DAYS) break;
       if (openDays.has(d)) continue;
       const cur = acc[d];
-      if (!cur || !(cur.c > 0)) { delete acc[d]; continue; }
+      if (!cur || !(cur.c > 0 || cur.h > 0)) { delete acc[d]; continue; }
       const takeC = Math.min(MAX_DAY_C, Math.floor(cur.c));
       const takeW = Math.min(takeC * GE.W_MAX, Math.max(0, Math.round(cur.w || 0)));
       const takeH = Math.min(MAX_DAY_H, Math.max(0, Math.round(cur.h || 0)));
@@ -296,12 +296,13 @@ async function seal(force = false, now = Date.now()) {
       batchDays.push({ d, c: takeC, w: takeW, h: takeH, man: takeMan, qm: takeQm });
 
       const remC = cur.c - takeC;
-      if (remC <= 0) {
+      const remH = Math.max(0, (cur.h || 0) - takeH);
+      if (remC <= 0 && remH <= 0) {
         delete acc[d];
       } else {
         acc[d] = {
-          c: remC,
-          w: Math.max(0, (cur.w || 0) - takeW),
+          c: Math.max(0, remC),
+          w: remC > 0 ? Math.max(0, (cur.w || 0) - takeW) : 0, // c=0 の繰り越しは h のみ（w は c 上限に収まらない）
           h: Math.max(0, (cur.h || 0) - takeH),
           man: Math.max(0, (cur.man || 0) - takeMan),
           qm: [0, 1, 2, 3].map(i => Math.max(0, (qArr[i] || 0) - takeQm[i])),
@@ -324,12 +325,42 @@ async function seal(force = false, now = Date.now()) {
   return sealed;
 }
 
-// acc と out の未送信回数を pending に移して e1 送信キューを空にする
-async function moveE1ToPending(extra = {}) {
+// v1 へ戻す前に out を同じ bid で1回だけ再送して確認する（監査20261219 指摘7）。
+// 成功/dup なら記録済みとして out を消す。E1_OFF・通信失敗など確認できない場合は
+// 二重計上を避けるため out を badOut に隔離し、回数を v1 pending へ回さない。
+async function reconcileOut() {
+  const snap = await db.get(['me', 'out']);
+  if (!snap.me || !snap.out) return;
+  const batch = snap.out;
+  try {
+    const state2 = await api('record2', snap.me.id, snap.me.token, batch);
+    await lock(async () => {
+      const x = await db.get(['me', 'out']);
+      if (x.me?.id === snap.me.id && x.out?.bid === batch.bid) {
+        await db.set({ state2, out: null, synced: Date.now() });
+      }
+    });
+  } catch (e) {
+    await lock(async () => {
+      const x = await db.get(['me', 'out']);
+      if (x.me?.id === snap.me.id && x.out?.bid === batch.bid) {
+        await db.set({
+          out: null,
+          badOut: { at: Date.now(), error: 'v1移行前に記録済みか確認できず隔離: ' + e.message, batch }
+        });
+      }
+    });
+  }
+}
+
+// acc の未送信回数を pending に移して e1 送信キューを空にする（out は reconcileOut 済み前提）
+async function moveE1ToPending(extra = {}, opts = {}) {
+  // opts.outUnrecorded: v1サーバー確認済み等、out が未記録と確定している場合のみ回数を移す
+  if (!opts.outUnrecorded) await reconcileOut();
   await lock(async () => {
     const o = await db.get(['pending', 'acc', 'out', 'state2']);
     let moved = 0;
-    if (o.out && Array.isArray(o.out.days)) {
+    if (opts.outUnrecorded && o.out && Array.isArray(o.out.days)) {
       for (const d of o.out.days) moved += Math.max(0, Math.floor(d.c || 0));
     }
     if (o.acc && typeof o.acc === 'object') {
@@ -349,7 +380,10 @@ async function moveE1ToPending(extra = {}) {
 
 // B-5: 旧サーバー（record2なし）へ戻された場合、acc と out の回数を pending に移して v1 に切り替え
 async function fallbackToV1Server() {
-  await moveE1ToPending({ v1Fallback: true, error: '' });
+  // 以前 v2 だった形跡（state2.srv==='v2'）がなければ out は未記録確定として回数を移す。
+  // v2 からロールバックされた可能性がある場合は二重計上防止のため隔離側に倒す。
+  const { state2 } = await db.get('state2');
+  await moveE1ToPending({ v1Fallback: true, error: '' }, { outUnrecorded: state2?.srv !== 'v2' });
   await flush();
 }
 
@@ -392,7 +426,7 @@ async function flush2(force = false) {
               out: null,
               backoff: { tries: 0, nextAt: 0 },
               v1Fallback: false,
-              error: '',
+              error: state2?.late > 0 ? `日付が範囲外のため ${state2.late} 件分は記録されませんでした。端末の時計を確認してください。` : '',
               synced: Date.now()
             });
           }
@@ -564,7 +598,7 @@ const run = {
           v1Fallback: isV1,
           error: '',
           synced: Date.now(),
-          pending: isV1 ? Math.min(50, (o.days || {})[GM.day()] || 0) : 0,
+          pending: isV1 ? Math.min(50, Math.max((o.days || {})[GM.day()] || 0, curEd?.c || 0)) : 0,
           acc,
           out: null,
           backoff: { tries: 0, nextAt: 0 }

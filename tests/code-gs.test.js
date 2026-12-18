@@ -343,9 +343,9 @@ describe('Code.gs v2 (仕様 4章・X-5〜X-8)', () => {
     assert.equal(saved.bids.length, 1);
   });
 
-  it('MAX_USERS=120 上限、E1_OFF キルスイッチ、adminBackup/adminRestore/adminStats', () => {
-    for (let i = 0; i < 120; i++) env.sandbox.register(`人${i}`, '');
-    assert.throws(() => env.sandbox.register('人120', ''), /上限/);
+  it('MAX_USERS=90 上限（監査20261219 指摘8: bids50件の容量見積もり）、E1_OFF キルスイッチ、adminBackup/adminRestore/adminStats', () => {
+    for (let i = 0; i < 90; i++) env.sandbox.register(`人${i}`, '');
+    assert.throws(() => env.sandbox.register('人90', ''), /上限/);
 
     // キルスイッチ
     const firstKey = [...env.propsMap.keys()].find(k => k.startsWith('u:'));
@@ -380,16 +380,54 @@ describe('Code.gs v2 (仕様 4章・X-5〜X-8)', () => {
       days: [{ d: '2026-12-01', c: 4, w: 804, h: 0, man: 0, qm: [3, 0, 0, 0] }]
     });
     const stats = env.sandbox.adminStats();
-    assert.equal(stats.totalUsers, 120);
+    assert.equal(stats.totalUsers, 90);
     assert.ok(stats.warnings.length >= 1, 'モデル不明率 > 30% の警告が出ること');
     assert.equal(JSON.stringify(stats).includes('キル確認'), false, '統計に個人名を含めないこと');
 
     // adminBackup → 全消去 → adminRestore
     const bk = env.sandbox.adminBackup();
-    assert.equal(bk.count, 120);
+    assert.equal(bk.count, 90);
     env.propsMap.clear();
     env.propsMap.set('RESTORE_FILE_ID', bk.id);
     const restored = env.sandbox.adminRestore();
-    assert.equal(restored.restored, 120);
+    assert.equal(restored.restored, 90);
+  });
+  it('監査20261219-8: bid は50件保持され、古い bid の再送も dup になる', () => {
+    const u = env.sandbox.register('冪等太郎', '');
+    for (let i = 1; i <= 50; i++) {
+      env.sandbox.record2(u.id, u.token, {
+        bid: env.makeBid(i), fv: 'e1', cv: 1,
+        days: [{ d: '2026-12-01', c: 1, w: 241, h: 0, man: 0, qm: [0, 0, 0, 0] }]
+      });
+    }
+    const saved = JSON.parse(env.propsMap.get('u:' + u.id));
+    assert.equal(saved.bids.length, 50);
+    const res = env.sandbox.record2(u.id, u.token, {
+      bid: env.makeBid(1), fv: 'e1', cv: 1,
+      days: [{ d: '2026-12-01', c: 1, w: 241, h: 0, man: 0, qm: [0, 0, 0, 0] }]
+    });
+    assert.equal(res.dup, true, '最古の bid でも重複判定される');
+    assert.equal(JSON.parse(env.propsMap.get('u:' + u.id)).d['2026-12-01'], 50, '二重計上されない');
+  });
+
+  it('監査20261219-12: 1日上限で切られた分は man/q も割り引かれる', () => {
+    const u = env.sandbox.register('上限太郎', '');
+    // まず 499 回入れる
+    for (let i = 0; i < 5; i++) {
+      env.sandbox.record2(u.id, u.token, {
+        bid: env.makeBid(100 + i), fv: 'e1', cv: 1,
+        days: [{ d: '2026-12-01', c: i < 4 ? 100 : 99, w: 0, h: 0, man: 0, qm: [0, 0, 0, 0] }]
+      });
+    }
+    // 残り枠1回に対して c=100, man=100, q=[100,0,0,0] を送る
+    env.sandbox.record2(u.id, u.token, {
+      bid: env.makeBid(200), fv: 'e1', cv: 1,
+      days: [{ d: '2026-12-01', c: 100, w: 0, h: 0, man: 100, qm: [100, 0, 0, 0] }]
+    });
+    const saved = JSON.parse(env.propsMap.get('u:' + u.id));
+    assert.equal(saved.d['2026-12-01'], 500);
+    assert.equal(saved.e['2026-12-01'].c, 500);
+    assert.equal(saved.e['2026-12-01'].man, 1, 'man は加算回数比で割り引かれる');
+    assert.equal(saved.e['2026-12-01'].q[0], 1, 'q は加算回数比で割り引かれる');
   });
 });

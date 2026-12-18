@@ -4,78 +4,109 @@
   document.getElementById('gemini-power-meter')?.remove();
   const host = document.createElement('div');
   host.id = 'gemini-power-meter';
-  host.style.cssText = 'position:fixed;right:16px;top:72px;z-index:2147483000;pointer-events:none';
+  host.style.cssText = 'position:fixed;right:max(16px,env(safe-area-inset-right));top:calc(72px + env(safe-area-inset-top));z-index:2147483000;pointer-events:none';
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `
 <style>
-  :host{all:initial}
-  *{box-sizing:border-box}
+  :host{all:initial;--glass:rgba(255,255,255,.82);--ink:#23211c;--sub:#6d6a5e;--line:rgba(35,33,28,.10);--brass:#c9a227;--leaf:#4a7c59;--card:rgba(35,33,28,.045);--shadow:0 4px 20px rgba(35,33,28,.10),0 1px 3px rgba(35,33,28,.06)}
+  @media(prefers-color-scheme:dark){:host{--glass:rgba(28,30,34,.78);--ink:#ece9e0;--sub:#a8a496;--line:rgba(236,233,224,.12);--brass:#e3c04a;--leaf:#7fb08c;--card:rgba(236,233,224,.06);--shadow:0 4px 20px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.25)}}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   [hidden]{display:none!important}
-  .wrap{display:flex;flex-direction:column;align-items:flex-end;gap:8px;font:13px/1.45 "Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;color:#191710}
-  .badge{pointer-events:auto;appearance:none;background:#ffd41f;color:#191710;border:2px solid #191710;border-radius:12px;padding:6px 12px;font:inherit;text-align:right;cursor:pointer;transition:transform .2s,background-color .15s;box-shadow:0 2px 8px rgba(25,23,16,.14)}
-  .badge:hover{background:#ffdd47}
-  .badge:focus-visible,.close:focus-visible,.btn:focus-visible{outline:3px solid #191710;outline-offset:2px}
-  .badge.up{transform:scale(1.1)}
-  .b-top{display:flex;align-items:center;justify-content:flex-end;gap:6px}
-  .dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;border:1.5px solid #191710;background:#8c8570}
-  .dot[data-t="S"]{background:#146c43}
-  .dot[data-t="A"]{background:#0b6b7a}
-  .dot[data-t="B"]{background:#c98a00}
-  .dot[data-t="C"]{background:#b85a24}
-  .b-wh{font-size:17px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}
-  .chev{font-size:11px;line-height:1;opacity:.8}
-  .b-sub{display:block;font-size:12px;color:#3d371c}
-  .b-home{display:block;font-style:normal;font-weight:700;font-size:12px;max-width:236px;margin-top:1px}
-  .b-home:empty{display:none}
-  .panel{pointer-events:auto;width:320px;max-width:calc(100vw - 32px);max-height:calc(100vh - 148px);overflow-y:auto;background:#fff;color:#191710;border:2px solid #191710;border-radius:12px;box-shadow:0 8px 24px rgba(25,23,16,.2)}
-  .p-head{display:flex;align-items:center;justify-content:space-between;background:#ffd41f;padding:9px 12px;border-bottom:1.5px solid #191710}
-  .p-title{font-size:14px;font-weight:700;margin:0}
-  .close{appearance:none;width:28px;height:28px;border:1.5px solid #191710;border-radius:7px;background:#fff;color:#191710;font:700 16px/1 sans-serif;cursor:pointer;display:grid;place-items:center;padding:0}
-  .close:hover{background:#f6f3e8}
-  .p-body{padding:12px;display:grid;gap:12px}
+  .wrap{display:flex;flex-direction:column;align-items:flex-end;gap:8px;font:13px/1.5 "Hiragino Sans","Yu Gothic UI",Meiryo,-apple-system,sans-serif;color:var(--ink)}
+  .glass{background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);border:1px solid var(--line);box-shadow:var(--shadow)}
+  /* バッジ: 倍率が主役。押下90msで沈み、戻り180msはバネ */
+  .badge{pointer-events:auto;appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:36px;padding:6px 14px;font:inherit;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1),box-shadow 180ms ease-out}
+  .badge:active{transform:scale(.97) translateY(1px);box-shadow:0 1px 6px rgba(35,33,28,.10);transition-duration:90ms;transition-timing-function:ease-out}
+  .badge.up{transform:scale(1.03);transition:transform 240ms cubic-bezier(.22,1,.36,1)}
+  .badge:focus-visible,.close:focus-visible,.btn:focus-visible,.guide:focus-visible,.guide-x:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+  .b-top{display:flex;align-items:center;gap:8px}
+  .dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;background:var(--brass)}
+  .dot[data-t="-"]{background:var(--sub);opacity:.5}
+  .b-mult{font-size:15px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .b-cnt{font-size:11.5px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .chev{font-size:10px;line-height:1;color:var(--sub)}
+  /* 導線ピル */
+  .guide-row{pointer-events:auto;display:flex;align-items:center;gap:2px}
+  .guide{appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:32px;padding:5px 12px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
+  .guide:active{transform:scale(.97) translateY(1px);transition-duration:90ms}
+  .guide-x{appearance:none;-webkit-appearance:none;background:none;border:none;color:var(--sub);width:28px;height:28px;font-size:14px;cursor:pointer;padding:0;touch-action:manipulation}
+  /* パネル: 右上起点で開く */
+  .panel{pointer-events:auto;width:320px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 148px);overflow-y:auto;border-radius:20px;transform-origin:top right}
+  .panel.opening{animation:gm-in 280ms cubic-bezier(.22,1,.36,1)}
+  .panel.closing{animation:gm-out 200ms ease-in forwards}
+  @keyframes gm-in{from{opacity:0;transform:scale(.96) translateY(-6px)}to{opacity:1;transform:none}}
+  @keyframes gm-out{to{opacity:0;transform:scale(.97) translateY(-4px)}}
+  .p-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 0}
+  .p-title{font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--sub);margin:0}
+  .close{appearance:none;-webkit-appearance:none;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--sub);font:400 15px/1 sans-serif;cursor:pointer;display:grid;place-items:center;padding:0;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
+  .close:active{transform:scale(.94);transition-duration:90ms}
+  .p-body{padding:8px 16px 16px;display:grid;gap:14px}
   .sec{display:grid;gap:6px}
-  .sec + .sec{border-top:1px solid #e6e1d0;padding-top:10px}
-  .sec-h{font-size:12px;font-weight:700;color:#4a4638;margin:0}
-  .today-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-  .big{font-size:24px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
-  .big small{font-size:13px;margin-left:3px;font-weight:700}
-  .muted{color:#5c5848;font-size:12px}
-  .warn{background:#fff3cd;color:#664200;border-radius:7px;padding:6px 8px;font-size:11.5px;line-height:1.45}
-  .heavy{background:#f6f3e8;border-radius:7px;padding:6px 9px;font-size:12px;font-weight:700;display:flex;justify-content:space-between;align-items:center}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-  .card{background:#f6f3e8;border-radius:8px;padding:7px 9px}
-  .card.dark{background:#191710;color:#fff}
-  .card.dark .k{color:#ded9c8}
-  .k{display:block;font-size:11px;color:#5c5848}
-  .v{display:block;font-size:15px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums}
+  .sec + .sec{border-top:1px solid var(--line);padding-top:12px}
+  .sec-h{font-size:11.5px;font-weight:700;letter-spacing:.06em;color:var(--sub);margin:0}
+  .hero{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .hero-mult{font-size:34px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+  .hero-mult .x{color:var(--brass)}
+  .hero-label{font-size:12px;color:var(--sub)}
+  .today-line{font-size:13px;font-variant-numeric:tabular-nums}
+  .today-line b{font-size:15px}
+  .muted{color:var(--sub);font-size:12px;line-height:1.5}
+  .warn{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:11.5px;line-height:1.5;color:var(--sub)}
+  .err{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:12px;line-height:1.5}
+  .okmsg{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:12px;line-height:1.5;color:var(--leaf)}
+  .heavy{background:var(--card);border-radius:12px;padding:7px 10px;font-size:12px;font-weight:700;display:flex;justify-content:space-between;align-items:center;font-variant-numeric:tabular-nums}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .card{background:var(--card);border-radius:14px;padding:10px 12px;animation:gm-card 160ms ease-out both}
+  .grid2 .card:nth-child(2){animation-delay:40ms}.grid2 .card:nth-child(3){animation-delay:80ms}.grid2 .card:nth-child(4){animation-delay:120ms}
+  @keyframes gm-card{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  .k{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--sub)}
+  .k svg{width:14px;height:14px;stroke:var(--sub);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+  .v{display:block;font-size:16px;font-weight:700;line-height:1.35;font-variant-numeric:tabular-nums;margin-top:2px}
+  .resource{font-size:11.5px;color:var(--leaf);line-height:1.5;margin:0}
+  .resource .src{color:var(--sub);font-size:10.5px}
+  .week-bars{display:flex;align-items:flex-end;gap:6px;height:44px;padding-top:4px}
+  .wb{flex:1;display:grid;gap:3px;justify-items:center}
+  .wb i{display:block;width:100%;max-width:22px;border-radius:4px 4px 2px 2px;background:var(--card);min-height:3px}
+  .wb i.max{background:var(--brass)}
+  .wb span{font-size:9.5px;color:var(--sub)}
   .kv{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
   .kv strong{font-size:14px;font-variant-numeric:tabular-nums}
   .tier-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .tier{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;background:#ede9dc;color:#4a4638}
-  .tier[data-t="S"]{background:#dff5ea;color:#0f5132}
-  .tier[data-t="A"]{background:#dff2f5;color:#084c57}
-  .tier[data-t="B"]{background:#fff3cd;color:#664200}
-  .tier[data-t="C"]{background:#fce9dc;color:#7a3914}
-  .bar{height:8px;background:#e6e1d0;border-radius:4px;overflow:hidden}
-  .bar i{display:block;height:100%;background:#146c43;border-radius:4px;width:0}
-  .join-box,.consent-box{background:#f6f3e8;border-radius:8px;padding:9px 10px;font-size:12px;line-height:1.5;color:#333026;display:grid;gap:6px}
-  .consent-actions{display:flex;gap:6px;flex-wrap:wrap}
-  .btn{appearance:none;min-height:30px;padding:4px 10px;border:1.5px solid #191710;border-radius:7px;background:#fff;color:#191710;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
-  .btn.pri{background:#191710;color:#fff}
-  .btn:hover{opacity:.88}
-  .opt-link{appearance:none;background:none;border:none;padding:2px 0;color:#0b6b7a;font:inherit;font-size:12px;font-weight:700;text-decoration:underline;cursor:pointer;text-align:left}
-  .note{border-top:1px solid #e6e1d0;padding-top:8px;font-size:11px;line-height:1.45;color:#5c5848;margin:0}
-  @media(prefers-reduced-motion:reduce){.badge{transition:none}}
+  .tier{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;background:var(--card);color:var(--sub)}
+  .tier[data-t="S"],.tier[data-t="A"]{color:var(--ink)}
+  .tier[data-t="S"]{box-shadow:inset 0 0 0 1px var(--brass)}
+  .bar{height:6px;background:var(--card);border-radius:3px;overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--brass);border-radius:3px;width:0;transition:width 400ms cubic-bezier(.22,1,.36,1)}
+  .join-box,.consent-box,.setup-box,.acct-box{background:var(--card);border-radius:14px;padding:12px;font-size:12px;line-height:1.6;display:grid;gap:8px}
+  .setup-title{font-size:13px;font-weight:700;margin:0}
+  .consent-actions,.actions{display:flex;gap:8px;flex-wrap:wrap}
+  .btn{appearance:none;-webkit-appearance:none;min-height:36px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--glass);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
+  .btn:active{transform:scale(.98);transition-duration:100ms;transition-timing-function:ease-out}
+  .btn.pri{background:var(--ink);color:var(--glass);border-color:var(--ink)}
+  .btn.sm{min-height:32px;padding:4px 12px;font-size:12px}
+  .btn:disabled{opacity:.5;cursor:default}
+  .link-form{display:grid;gap:8px}
+  .inp{width:100%;min-height:40px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--glass);color:var(--ink);font:16px/1.3 inherit}
+  .inp:focus{outline:2px solid var(--brass);outline-offset:1px}
+  .opt-link{appearance:none;-webkit-appearance:none;background:none;border:none;padding:4px 0;color:var(--sub);font:inherit;font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
+  .note{border-top:1px solid var(--line);padding-top:10px;font-size:11px;line-height:1.55;color:var(--sub);margin:0}
+  @media(prefers-reduced-motion:reduce){
+    .badge,.guide,.close,.btn,.bar i{transition:none}
+    .panel.opening,.panel.closing,.card{animation:gm-fade 120ms ease-out}
+    @keyframes gm-fade{from{opacity:0}to{opacity:1}}
+  }
 </style>
 <div class="wrap">
-  <button type="button" class="badge" aria-expanded="false" aria-controls="gm-panel">
-    <span class="b-top"><span class="dot" data-t="-"></span><span class="b-wh">0.00 Wh</span><span class="chev" aria-hidden="true">▾</span></span>
-    <span class="b-sub"></span>
-    <em class="b-home"></em>
+  <button type="button" class="badge glass" aria-expanded="false" aria-controls="gm-panel" aria-label="電力メーター">
+    <span class="b-top"><span class="dot" data-t="-"></span><span class="b-mult">×—</span><span class="b-cnt"></span><span class="chev" aria-hidden="true">▾</span></span>
   </button>
-  <section id="gm-panel" class="panel" aria-label="Gemini電力メーター詳細" hidden>
+  <div class="guide-row" hidden>
+    <button type="button" class="guide glass" data-f="guideBtn">軽いモードに戻す ›</button>
+    <button type="button" class="guide-x" data-f="guideX" aria-label="この提案を閉じる">×</button>
+  </div>
+  <section id="gm-panel" class="panel glass" aria-label="Gemini電力メーター詳細" hidden>
     <div class="p-head">
-      <h2 class="p-title">Gemini電力メーター</h2>
+      <h2 class="p-title">電力メーター</h2>
       <button type="button" class="close" aria-label="閉じる">×</button>
     </div>
     <div class="p-body">
@@ -88,24 +119,24 @@
         </div>
       </div>
       <div class="sec">
-        <p class="sec-h">今日の消費電力（推定）</p>
-        <div class="today-row">
-          <span class="big"><span data-f="tWh">0.00</span><small>Wh</small></span>
-          <span class="muted" data-f="tCnt"></span>
-        </div>
+        <div class="hero"><span class="hero-mult" data-f="heroMult">×—</span><span class="hero-label" data-f="heroLabel">標準の質問 = ×1.0</span></div>
+        <div class="today-line">今日 <b data-f="tWh">0</b> Wh（推定）<span class="muted" data-f="tCnt"></span></div>
         <span class="muted" data-f="tRange" hidden></span>
         <div class="heavy" data-f="tHeavy" hidden><span>画像・動画（別枠）</span><span data-f="tHeavyVal"></span></div>
         <div class="warn" data-f="modelWarn" hidden>モデルを読み取れていません。推定の幅が広がっています</div>
         <span class="muted" data-f="modelUnkNote" hidden></span>
+        <span class="muted" data-f="guideNote" hidden></span>
         <div class="grid2">
-          <div class="card dark"><span class="k">電気代</span><span class="v" data-f="hy"></span></div>
-          <div class="card"><span class="k">エアコン</span><span class="v" data-f="ha"></span></div>
-          <div class="card"><span class="k">スマホ充電</span><span class="v" data-f="hp"></span></div>
-          <div class="card"><span class="k">照明（LED）</span><span class="v" data-f="hl"></span></div>
+          <div class="card"><span class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 7.5 12 12l3.5-4.5M12 12v5M9 14.5h6"/></svg>電気代</span><span class="v" data-f="hy"></span></div>
+          <div class="card"><span class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h9a3 3 0 1 0-3-3M3 12h13a3 3 0 1 1-3 3M3 16h6a2.5 2.5 0 1 1-2.5 2.5"/></svg>エアコン</span><span class="v" data-f="ha"></span></div>
+          <div class="card"><span class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M10.5 18h3"/></svg>スマホ充電</span><span class="v" data-f="hp"></span></div>
+          <div class="card"><span class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 1 3.5 10.9c-.7.5-1 1.2-1 2.1h-5c0-.9-.3-1.6-1-2.1A6 6 0 0 1 12 3z"/></svg>照明（LED）</span><span class="v" data-f="hl"></span></div>
         </div>
+        <p class="resource" data-f="resource"></p>
       </div>
       <div class="sec">
         <p class="sec-h" data-f="weekTitle">今週の自分（直近7日）</p>
+        <div class="week-bars" data-f="weekBars" aria-hidden="true"></div>
         <div class="kv" data-f="myWeekRow"><span class="muted">回数・消費電力</span><strong data-f="myWeek"></strong></div>
         <div class="kv"><span class="muted" data-f="myPaceLabel">先週比の目安</span><strong data-f="myPace"></strong></div>
         <span class="muted" data-f="myPaceNote"></span>
@@ -122,7 +153,7 @@
       </div>
       <div class="sec" data-f="teamSec" hidden>
         <p class="sec-h">みんなの今週合計（直近7日）</p>
-        <div class="kv"><strong class="big" style="font-size:20px" data-f="teamWh"></strong><span class="muted" data-f="teamSub"></span></div>
+        <div class="kv"><strong data-f="teamWh"></strong><span class="muted" data-f="teamSub"></span></div>
         <span class="muted" data-f="teamHome"></span>
       </div>
       <div class="sec" data-f="joinSec" hidden>
@@ -137,30 +168,95 @@
 
   const badge = root.querySelector('.badge');
   const dot = root.querySelector('.dot');
-  const bWh = root.querySelector('.b-wh');
+  const bMult = root.querySelector('.b-mult');
+  const bCnt = root.querySelector('.b-cnt');
   const chev = root.querySelector('.chev');
-  const bSub = root.querySelector('.b-sub');
-  const bHome = root.querySelector('.b-home');
+  const guideRow = root.querySelector('.guide-row');
   const panel = root.querySelector('#gm-panel');
   const closeBtn = root.querySelector('.close');
   const f = k => root.querySelector(`[data-f="${k}"]`);
 
   const alive = () => { try { return !!chrome.runtime?.id; } catch { return false; } };
+  const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let o = {}, open = false, stale = false, showConsent = false;
+  let lastMode = { model: 'unk', think: 'unk' };
+  let shownMult = 0, shownWh = 0, multAnim = 0;
+
+  // 倍率カウントアップ（600ms）。reduced-motion / rAF 不在時は即時表示
+  const countMult = (el, to, label) => {
+    const from = shownMult;
+    shownMult = to;
+    const render = v => { el.textContent = fmtMult(v); };
+    if (label) f('heroLabel').textContent = label;
+    if (reduced() || typeof requestAnimationFrame !== 'function' || Math.abs(to - from) < 0.05) { render(to); return; }
+    cancelAnimationFrame(multAnim);
+    const t0 = performance.now(), dur = 600;
+    const step = t => {
+      const p = Math.min(1, (t - t0) / dur);
+      const e = 1 - Math.pow(1 - p, 4); // cubic-bezier(.16,1,.3,1) 近似
+      render(from + (to - from) * e);
+      if (p < 1) multAnim = requestAnimationFrame(step);
+    };
+    multAnim = requestAnimationFrame(step);
+  };
 
   const setOpen = next => {
+    const was = open;
     open = !!next && !stale;
     if (!open) showConsent = false;
-    panel.hidden = !open;
     badge.setAttribute('aria-expanded', String(open));
     chev.textContent = open ? '▴' : '▾';
-    if (open && alive()) {
-      chrome.runtime.sendMessage({ k: 'panelOpen' }).catch(() => {});
+    if (open) {
+      panel.hidden = false;
+      panel.classList.remove('closing');
+      panel.classList.add('opening');
+      setTimeout(() => panel.classList.remove('opening'), 300);
+      if (alive()) chrome.runtime.sendMessage({ k: 'panelOpen' }).catch(() => {});
+    } else if (was && !panel.hidden) {
+      panel.classList.add('closing');
+      setTimeout(() => { panel.hidden = true; panel.classList.remove('closing'); }, reduced() ? 0 : 200);
+    } else {
+      panel.hidden = true;
     }
   };
 
   badge.addEventListener('click', () => { if (!stale) setOpen(!open); });
   closeBtn.addEventListener('click', () => { setOpen(false); badge.focus(); });
+
+  /* 導線ピル: 重いモードの瞬間にだけ、軽いモードへの戻り口を見せる。
+     閾値 ×5 の根拠: 標準質問（Flash・思考なし）=×1 に対し、思考なしの
+     上位モデルや通常の思考モードは ×3 前後まで。×5 を超えるのは深い思考・
+     Deep Research・上位モデル×思考の組み合わせで、「桁が変わる瞬間」に
+     絞れる。既存の data-hi 判定（×5）とも一致させた。
+     頻度: 1セッション（ページ読み込み単位）最大3回、閉じたら再表示なし。 */
+  const GUIDE_MULT = 5, GUIDE_MAX = 3;
+  let guideShown = 0, guideDismissed = false, guideActive = false, guideNote = '';
+  const updateGuide = mult => {
+    const heavy = mult >= GUIDE_MULT;
+    if (heavy && !guideActive && !guideDismissed && guideShown < GUIDE_MAX) guideShown++;
+    guideActive = heavy;
+    guideRow.hidden = !(heavy && !guideDismissed && guideShown <= GUIDE_MAX && guideShown > 0);
+  };
+  f('guideBtn').addEventListener('click', () => {
+    // Gemini のモード切替UI（モデル名を含む上部ボタン）を開く試み。
+    // 自動切替はしない。見つからなければパネルで補足を見せる。
+    let target = null;
+    for (const el of document.querySelectorAll('button, [role="button"]')) {
+      if (el.closest && el.closest('#gemini-power-meter')) continue;
+      const t = el.textContent && el.textContent.trim();
+      if (!t || t.length > 30) continue;
+      const r = el.getBoundingClientRect && el.getBoundingClientRect();
+      if (r && (r.top < 0 || r.top > 240)) continue;
+      if (typeof GM_DETECT !== 'undefined' && GM_DETECT.parseModelAndThink(t, '').model !== 'unk') { target = el; break; }
+    }
+    if (target) { target.click(); guideDismissed = true; guideRow.hidden = true; }
+    else {
+      guideNote = '画面上部のモデル名をタップすると、軽いモードに切り替えられます。';
+      setOpen(true);
+      draw();
+    }
+  });
+  f('guideX').addEventListener('click', () => { guideDismissed = true; guideRow.hidden = true; });
 
   f('btnOptIn').addEventListener('click', () => {
     if (!alive()) return;
@@ -194,6 +290,59 @@
   document.addEventListener('keydown', onDocKey, true);
 
   const fmtPctDiff = r => r > 0 ? `−${r}%` : r === 0 ? '±0%' : `+${-r}%`;
+  const BASE_MWH = 241; // 標準質問の e1 代表値（0.24Wh 基準）
+  const fmtMult = m => !(m > 0) ? '×—' : m >= 9.95 ? '×' + Math.round(m) : '×' + m.toFixed(1);
+  const modeLabel = mt => {
+    const mNames = { lite: 'Lite', flash: 'Flash', pro: 'Pro' };
+    const tNames = { off: '高速', std: '思考', high: '深い思考', research: 'Deep Research' };
+    return [mNames[mt.model], tNames[mt.think]].filter(Boolean).join('・');
+  };
+  const currentMult = () => {
+    if (typeof GM_DETECT === 'undefined' || typeof GE === 'undefined') return { mult: 0, known: false };
+    lastMode = GM_DETECT.readModelAndThink();
+    const known = lastMode.model !== 'unk' || lastMode.think !== 'unk';
+    if (!known) return { mult: 0, known: false };
+    return { mult: GE.estimate({ model: lastMode.model, think: lastMode.think }).w / BASE_MWH, known: true };
+  };
+
+  // 今週の自分バー（ローカル日別集計の範囲で。最大値だけ真鍮）
+  const drawWeekBars = values => {
+    const wrap = f('weekBars');
+    if (!wrap || typeof wrap.replaceChildren !== 'function') return;
+    const max = Math.max(...values, 0);
+    const days = ['日', '月', '火', '水', '木', '金', '土'];
+    const nodes = values.map((v, i) => {
+      const d = new Date(); d.setDate(d.getDate() - (6 - i));
+      const col = document.createElement('div'); col.className = 'wb';
+      const bar = document.createElement('i');
+      bar.style.height = (max > 0 ? Math.max(3, Math.round(v / max * 30)) : 3) + 'px';
+      if (v === max && max > 0) bar.className = 'max';
+      const lab = document.createElement('span'); lab.textContent = days[d.getDay()];
+      col.append(bar, lab);
+      return col;
+    });
+    wrap.replaceChildren(...nodes);
+  };
+  const weekValuesE1 = () => {
+    const ed = o.ed || {};
+    return Array.from({ length: 7 }, (_, i) => (ed[GM.jstDay(6 - i)]?.w || 0) / 1000);
+  };
+  const weekValuesV1 = () => {
+    const days = o.days || {};
+    return Array.from({ length: 7 }, (_, i) => (days[GM.day(6 - i)] || 0) * GM.wh);
+  };
+
+  const drawResource = tWh => {
+    if (typeof f('resource').append !== 'function') return;
+    const water = GM.waterFromWh(tWh), co2 = GM.co2FromWh(tWh);
+    f('resource').innerHTML = '';
+    const span = document.createElement('span');
+    span.textContent = `冷却水 約${water < 1 ? water.toFixed(2) : water.toFixed(1)} mL ・ CO2 約${co2 < 1 ? co2.toFixed(2) : co2.toFixed(1)} g `;
+    const src = document.createElement('span');
+    src.className = 'src';
+    src.textContent = '（0.24Whあたり水0.26mL・CO2 0.03g、Elsworth et al. 2025）';
+    f('resource').append(span, src);
+  };
 
   const drawE1 = () => {
     const td = GM.todayE1(o);
@@ -203,11 +352,18 @@
     const s2 = o.me && o.state2 && o.state2.srv === 'v2' ? o.state2 : null;
     const me2 = s2?.me || null;
     const tierInfo = me2 && me2.status === 'ready' && me2.r != null ? GM.tierFromR(me2.r) : { tier: '-', label: '計測中' };
+    const cur = currentMult();
+    const avgMult = td.c > 0 ? (td.w / td.c) / BASE_MWH : 0;
+    const heroMult = cur.known ? cur.mult : avgMult;
 
     dot.dataset.t = tierInfo.tier;
-    bWh.textContent = (td.w > 0 ? '約' + GE.sig2(td.w) : '0') + ' Wh（推定）';
-    bSub.textContent = '今日 ' + td.c + '回';
-    bHome.textContent = td.c ? '電気代 ' + h.yen + '・' + ['エアコン ' + h.aircon, 'スマホ充電 ' + h.phone, '照明 ' + h.led][td.c % 3] : '';
+    bMult.textContent = fmtMult(heroMult);
+    bCnt.textContent = `今日 ${td.c}回`;
+    updateGuide(cur.known ? cur.mult : 0);
+    countMult(f('heroMult'), heroMult,
+      cur.known ? `今のモード（${modeLabel(lastMode)}）の標準比` : avgMult > 0 ? '今日の1回あたり平均（標準比）' : '標準の質問 = ×1.0');
+    f('guideNote').hidden = !guideNote;
+    f('guideNote').textContent = guideNote;
 
     showConsent = false;
     f('consentBox').hidden = true;
@@ -226,6 +382,8 @@
     f('ha').textContent = h.aircon;
     f('hp').textContent = h.phone;
     f('hl').textContent = h.led;
+    drawResource(tWh);
+    drawWeekBars(weekValuesE1());
 
     f('weekTitle').textContent = '今週の自分（基準との比較）';
     f('myWeekRow').hidden = false;
@@ -270,7 +428,6 @@
       f('tierNote').textContent = '';
     }
 
-    // e1 では Phase 1 の「みんなの今週合計（Wh・回数）」は出さない（仕様 5.2 / K5）
     f('teamSec').hidden = true;
     const team = s2?.team;
     if (team) {
@@ -298,16 +455,19 @@
     const local = GM.localCounts(o);
     const myW = tm && tm.me ? tm.me.w : local.w;
     const myM = tm && tm.me ? tm.me.m : local.m;
-    const pace = tm && tm.me ? tm.me.pace : GM.pace(myW, myM, GM.obsDays(o));
+    const pace = GM.pace(myW, myM, GM.obsDays(o));
+    const consented = GM.optedIn(o);
 
     dot.dataset.t = pace.tier;
-    bWh.textContent = GM.fmt(tWh) + ' Wh';
-    bSub.textContent = '今日 ' + n + '回（推定）';
-    bHome.textContent = n ? '電気代 ' + h.yen + '・' + ['エアコン ' + h.aircon, 'スマホ充電 ' + h.phone, '照明 ' + h.led][n % 3] : '';
+    bMult.textContent = consented || o.cvPrompted ? '×1.0' : '×—';
+    bCnt.textContent = !o.cvPrompted && !consented ? 'タップして開始' : `今日 ${n}回`;
+    updateGuide(0);
+    countMult(f('heroMult'), 1, '回数のみで推定中（1回 = 標準 ×1.0）');
+    f('guideNote').hidden = true;
 
-    const showConsentPrompt = !GM.optedIn(o) && (!o.cvPrompted || showConsent);
+    const showConsentPrompt = !consented && (!o.cvPrompted || showConsent);
     f('consentBox').hidden = !showConsentPrompt;
-    f('optInLink').hidden = GM.optedIn(o) || showConsentPrompt;
+    f('optInLink').hidden = consented || showConsentPrompt;
     f('tRange').hidden = true;
     f('tHeavy').hidden = true;
     f('modelWarn').hidden = true;
@@ -320,6 +480,8 @@
     f('ha').textContent = h.aircon;
     f('hp').textContent = h.phone;
     f('hl').textContent = h.led;
+    drawResource(tWh);
+    drawWeekBars(weekValuesV1());
 
     f('weekTitle').textContent = '今週の自分（直近7日）';
     f('myWeekRow').hidden = false;
@@ -369,23 +531,32 @@
 
   const pulse = () => {
     badge.classList.add('up');
-    setTimeout(() => badge.classList.remove('up'), 250);
+    setTimeout(() => badge.classList.remove('up'), 240);
   };
 
   const handleStale = () => {
     stale = true;
     setOpen(false);
     dot.dataset.t = '-';
-    bWh.textContent = '更新されました';
-    bHome.textContent = '';
-    bSub.textContent = 'このページを再読み込みしてください';
+    bMult.textContent = '更新されました';
+    bCnt.textContent = '再読み込みしてください';
+    guideRow.hidden = true;
     document.removeEventListener('pointerdown', onDocPointer, true);
     document.removeEventListener('keydown', onDocKey, true);
     clearInterval(timer);
+    clearInterval(modeTimer);
     stop();
   };
 
   const timer = setInterval(() => { if (alive()) draw(); }, 60000);
+  // モード切替を倍率表示へ即時反映（検知ロジックには触れず表示のみ）
+  let lastMultKey = '';
+  const modeTimer = setInterval(() => {
+    if (!alive() || stale || !(GM.e1Enabled(o) && !o.v1Fallback)) return;
+    const cur = currentMult();
+    const key = cur.known ? lastMode.model + '/' + lastMode.think : 'unk';
+    if (key !== lastMultKey) { lastMultKey = key; draw(); }
+  }, 800);
   const stop = watchGemini(
     how => {
       if (!alive()) { handleStale(); return; }

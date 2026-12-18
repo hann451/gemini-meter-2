@@ -131,7 +131,7 @@ describe('background.js (仕様 3章・X-4)', () => {
     assert.equal(s.state2.dup, true);
   });
 
-  it('X-4(c): done2 が来なくても10分で F4 (出力不明) として確定し送信できる', async () => {
+  it('X-4(c): done2 が来なくても12分で（監査20261219 指摘6: research打ち切り600秒より長い） F4 (出力不明) として確定し送信できる', async () => {
     await h.setStore({
       cv: 1,
       me: { id: '11111111-1111-4111-8111-111111111111', token: 'tok' }
@@ -143,7 +143,8 @@ describe('background.js (仕様 3章・X-4)', () => {
     const before = h.getStore();
     assert.ok(before.ev.stuck1, 'ev に未確定事象が残っている');
 
-    // 10分経過をシミュレート
+    assert.ok(h.bg.EV_EXPIRE_MS > 600000, '期限は research 打ち切り(600秒)より長い');
+    // 12分経過をシミュレート
     await h.bg.expireEv(Date.now() + h.bg.EV_EXPIRE_MS + 1000);
     const after = h.getStore();
     assert.equal(after.ev.stuck1, undefined, 'ev が確定削除されている');
@@ -253,7 +254,7 @@ describe('background.js (仕様 3章・X-4)', () => {
     assert.equal(s.ev.bk1, undefined);
   });
 
-  it('監査1: E1_OFF 緊急停止エラー時に acc/out の回数を pending へ移し v1 record で送信する', async () => {
+  it('監査20261219-7: E1_OFF 時は確認できない out を隔離し、acc のみ v1 record で送信する（二重計上防止）', async () => {
     const d = globalThis.GM.jstDay(0);
     await h.setStore({
       cv: 1,
@@ -280,11 +281,12 @@ describe('background.js (仕様 3章・X-4)', () => {
     assert.deepEqual(s.acc, {});
     assert.equal(s.state2.cfg.e1, false);
     assert.equal(s.v1Fallback, true);
-    assert.equal(s.pending, 0, 'out(2) + acc(3) = 5回がすべて v1 record で送信される');
-    assert.equal(called.filter(x => x === 'record').length, 5);
+    assert.equal(s.pending, 0, 'acc(3) のみ v1 record で送信される');
+    assert.equal(called.filter(x => x === 'record').length, 3);
+    assert.equal(s.badOut.batch.bid, '22222222-2222-4222-8222-222222222222', 'out は badOut に隔離される');
   });
 
-  it('監査2: 同意取消時に acc/out の回数を pending へ移し欠損させない', async () => {
+  it('監査20261219-7: 同意取消時は out を再送確認し、記録済みなら v1 に回さず acc のみ移す', async () => {
     const d = globalThis.GM.jstDay(0);
     await h.setStore({
       cv: 1,
@@ -299,9 +301,11 @@ describe('background.js (仕様 3章・X-4)', () => {
       ev: { e1: { d, f: {}, est: { w: 241, lo: 90, hi: 663, h: 0, qm: 0 }, t: Date.now() } }
     });
     const called = [];
-    h.setFetch(async fn => {
+    h.setFetch(async (fn, args) => {
       called.push(fn);
-      if (fn === 'record') return { ok: { today: d, name: 'A', total: 6, days: [{ d, c: 6 }], rank: [{ n: 'A', w: 6, m: 6, t: 6, me: true }], limit: 500 } };
+      if (fn === 'record2') return { ok: { srv: 'v2', cfg: { e1: true }, ack: args[2].bid, dup: true, me: { name: 'A', days: [] } } };
+      if (fn === 'record') return { ok: { today: d, name: 'A', total: 4, days: [{ d, c: 4 }], rank: [{ n: 'A', w: 4, m: 4, t: 4, me: true }], limit: 500 } };
+      if (fn === 'getState') return { ok: { today: d, name: 'A', total: 4, days: [{ d, c: 4 }], rank: [{ n: 'A', w: 4, m: 4, t: 4, me: true }], limit: 500 } };
       return { ok: {} };
     });
 
@@ -311,11 +315,12 @@ describe('background.js (仕様 3章・X-4)', () => {
     assert.equal(s.out, null);
     assert.deepEqual(s.acc, {});
     assert.deepEqual(s.ev, {});
-    assert.equal(s.pending, 0, 'pending(1) + out(2) + acc(3) = 6回が v1 で送信される');
-    assert.equal(called.filter(x => x === 'record').length, 6);
+    assert.equal(s.pending, 0, 'pending(1) + acc(3) = 4回が v1 で送信される（out は記録済み確認）');
+    assert.equal(called.filter(x => x === 'record').length, 4);
+    assert.equal(called.filter(x => x === 'record2').length, 1, 'out は同じ bid で1回だけ再送確認する');
   });
 
-  it('監査2(オフライン): 同意取消時に通信できなくても acc/out 回数が pending に残る', async () => {
+  it('監査20261219-7(オフライン): 同意取消時に確認できない out は隔離し、acc のみ pending に残る', async () => {
     const d = globalThis.GM.jstDay(0);
     await h.setStore({
       cv: 1,
@@ -335,7 +340,8 @@ describe('background.js (仕様 3章・X-4)', () => {
     assert.equal(s.cv, 0);
     assert.equal(s.out, null);
     assert.deepEqual(s.acc, {});
-    assert.equal(s.pending, 3);
+    assert.equal(s.pending, 1, 'acc(1) のみ pending。out(2) は二重計上防止のため回さない');
+    assert.equal(s.badOut.batch.days[0].c, 2, 'out は badOut に隔離保持される');
   });
 
   it('監査3: v2 サーバー確認済みの不正リクエストで out を隔離/破棄し error に残し、後続の送信が止まらない', async () => {
@@ -401,5 +407,44 @@ describe('background.js (仕様 3章・X-4)', () => {
     assert.equal(s.out.bid, batch.bid, 'v2/v1 判定不能時は out を保持する');
     assert.equal(s.badOut, undefined);
     assert.equal(s.backoff.tries, 1);
+  });
+  it('監査20261219-9: v1Fallback 中は GM.today が v1 の回数を返す', () => {
+    const GM = globalThis.GM;
+    const t = GM.day();
+    const o = { cv: 1, v1Fallback: true, days: { [t]: 7 }, ed: { [GM.jstDay(0)]: { c: 99, w: 1, lo: 0, hi: 0, h: 0, man: 0, qm: [0,0,0,0] } } };
+    assert.equal(GM.today(o), 7);
+    assert.equal(GM.today({ ...o, v1Fallback: false }), 99);
+  });
+
+  it('監査20261219-11: h 超過分は c=0 の繰り越しとして次バッチに残る', async () => {
+    const d = globalThis.GM.jstDay(0);
+    await h.setStore({
+      cv: 1,
+      me: { id: '11111111-1111-4111-8111-111111111111', token: 'tok' },
+      acc: { [d]: { c: 1, w: 241, h: 2500000, man: 0, qm: [0, 0, 0, 0], firstAt: Date.now() - 600000 } }
+    });
+    assert.equal(await h.bg.seal(true), true);
+    let s = h.getStore();
+    assert.equal(s.out.days[0].h, 2000000);
+    assert.equal(s.acc[d].c, 0);
+    assert.equal(s.acc[d].h, 500000, '超過 50万 mWh が繰り越される');
+    // out を消して再封印すると c=0, h=500000 の日として送れる
+    await h.setStore({ ...s, out: null });
+    assert.equal(await h.bg.seal(true), true);
+    s = h.getStore();
+    assert.deepEqual(s.out.days[0], { d, c: 0, w: 0, h: 500000, man: 0, qm: [0, 0, 0, 0] });
+    assert.deepEqual(s.acc, {});
+  });
+
+  it('監査20261219-13: late>0 の応答は error に残る', async () => {
+    await h.setStore({
+      cv: 1,
+      me: { id: '11111111-1111-4111-8111-111111111111', token: 'tok' }
+    });
+    h.setFetch(async (fn, args) => ({ ok: { srv: 'v2', cfg: { e1: true }, ack: args[2].bid, dup: false, late: 1, me: { name: 'A', days: [] } } }));
+    await h.bg.handleAsk2({ k: 'ask2', eid: 'late1', how: 'send', f: { model: 'flash', think: 'off', inChars: { ja: 60, other: 0 } } });
+    await h.bg.handleDone2({ k: 'done2', eid: 'late1', f: { outChars: { ja: 500, other: 0 }, images: 0, videos: 0 } });
+    await h.bg.flush2(true);
+    assert.match(h.getStore().error, /記録されませんでした/);
   });
 });

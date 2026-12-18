@@ -189,7 +189,7 @@ describe('estimator.js (仕様 1.4 T1〜T21 & X-2)', () => {
 describe('detect.js モデル・思考レベルのキーワード判定 (仕様 2.2)', () => {
   it('優先順位とフォールバック', () => {
     assert.deepEqual(GM_DETECT.parseModelAndThink('2.5 Flash-Lite', ''), { model: 'lite', think: 'unk' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Pro', ''), { model: 'pro', think: 'unk' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Pro', ''), { model: 'pro', think: 'std' }); // 指摘4: pro不明→std
     assert.deepEqual(GM_DETECT.parseModelAndThink('高速（Flash）', ''), { model: 'flash', think: 'off' });
     assert.deepEqual(GM_DETECT.parseModelAndThink('Flash 思考モード', ''), { model: 'flash', think: 'std' });
     assert.deepEqual(GM_DETECT.parseModelAndThink('Pro', 'Deep Think'), { model: 'pro', think: 'high' });

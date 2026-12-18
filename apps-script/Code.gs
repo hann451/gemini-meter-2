@@ -6,14 +6,14 @@
  *       合言葉はこのファイルにもGitHubにも書かないでください。
  */
 const LIMIT_PER_DAY = 500;       // 1人が1日に記録できる回数（v1/v2 共通）
-const MAX_USERS = 120;           // Script Properties 500KB 上限から算出（仕様 4.9）
+const MAX_USERS = 90;            // 容量見積もり: 1人あたり d(35日)約0.6KB + e(29日)約2.0KB + bids(50件)約2.0KB + その他約0.3KB ≒ 4.9KB。90人で約441KB < 500KB（監査20261219 指摘8）
 const DAY_W_CAP = 150000;        // 1日あたりのテキスト推定 mWh 上限（仕様 4.4 R-1）
 const DAY_H_CAP = 3000000;       // 1日あたりの重い生成 mWh 上限（仕様 4.4 R-1）
 const ACCEPTED_FV = ['e1'];      // 受け付ける推定式の版
 const CURRENT_FV = 'e1';
 const MAX_CV = 100;              // 同意版 cv の上限（異常値防止）
 const MIN_CLIENT = '2.4.0';      // Phase 2 対応クライアント版
-const BIDS_MAX = 20;             // 冪等ID の保持件数（仕様 4.4 R-4）
+const BIDS_MAX = 50;             // 冪等ID の保持件数。PC+スマホ併用でも押し出されないよう50件（1件約39B、50件で約2.0KB/人。監査20261219 指摘8）
 const BOARD_MIN_USERS = 5;       // ランキング表示の最低対象人数（仕様 4.6 H-2）
 const TEAM_MIN_USERS = 3;        // チーム目標表示の最低対象人数（仕様 4.6 H-4）
 const TEAM_GOAL_PCT = 10;        // チーム目標: 基準比 -10%（仕様 4.6 H-4）
@@ -176,9 +176,11 @@ function record2(id, token, batch) {
       E.c = (E.c || 0) + addC;
       E.w = Math.min(nextW, DAY_W_CAP);
       E.h = Math.min(nextH, DAY_H_CAP);
-      E.man = (E.man || 0) + day.man;
+      // 回数上限で切られた分は man / q も同じ比で割り引く（不明率が100%を超えないように。監査20261219 指摘12）
+      const scale = day.c > 0 ? addC / day.c : 0;
+      E.man = (E.man || 0) + Math.min(addC, Math.floor(day.man * scale));
       if (!Array.isArray(E.q) || E.q.length !== 4) E.q = [0, 0, 0, 0];
-      for (let j = 0; j < 4; j++) E.q[j] = (E.q[j] || 0) + day.qm[j];
+      for (let j = 0; j < 4; j++) E.q[j] = (E.q[j] || 0) + Math.min(addC, Math.floor(day.qm[j] * scale));
 
       if (hitC || hitW || hitH) u.cap[day.d] = 1;
     }

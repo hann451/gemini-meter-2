@@ -127,7 +127,7 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
       return {
         name, hidden: false, textContent: '', innerHTML: '', scrollTop: 0,
         style: {}, dataset: {},
-        classList: { add() {}, remove() {} },
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
         setAttribute() {}, focus() {},
         addEventListener(t, fn) { listeners[t] = fn; },
         click() { listeners.click?.(); }
@@ -244,18 +244,33 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     for (const src of [content, userscript]) {
       // 導線ピル削除（design-animation-claude §1）
       assert.doesNotMatch(src, /モデルを切り替える|guide-row|guideBtn|guideX|GUIDE_MULT|updateGuide|guideNote/);
-      // 葉アニメーション（§2〜§4）
-      for (const name of ['gm-leaf-sway', 'gm-leaf-drift', 'gm-leaf-gust', 'gm-leaf-sip', 'gm-bolt-zap', 'gm-mote-in']) {
+      // アニメーションv2（design-animation-v2-claude §1〜§7）
+      const KF = ['gm-buddy-float', 'gm-buddy-shadow', 'gm-leaf-float', 'gm-wind',
+        'gm-buddy-gust', 'gm-leaf-gust', 'gm-gl-x', 'gm-gl-y', 'gm-ring', 'gm-zap',
+        'gm-halo', 'gm-spk', 'gm-gulp', 'gm-shiver', 'gm-buddy-hop'];
+      for (const name of KF) {
         assert.match(src, new RegExp('@keyframes ' + name), name);
       }
-      assert.match(src, /GUST_GAPS = \[170, 230, 195, 260, 215\]/);
+      assert.doesNotMatch(src, /gm-leaf-sway|gm-leaf-drift|gm-leaf-sip|gm-bolt-zap|gm-mote-in|leaf-fly/);
+      // 追加要素は aria-hidden＋pointer-events:none（§7-1）
+      for (const cls of ['buddy', 'buddy-sh', 'halo', 'ring', 'spk', 'gust-leaf', 'wind']) {
+        assert.match(src, new RegExp('class="' + cls + '"[^>]*aria-hidden="true"'), cls);
+        assert.match(src, new RegExp('\\.' + cls + '\\{[^}]*pointer-events:none'), cls);
+      }
+      // 数字が出ても計算中の演出を止めない（§7-2）
+      assert.doesNotMatch(src, /\.badge\.gen:not\(\.gen-det\) \.lg|\.badge\.gen\.gen-warm \.lg/);
+      // 風の頻度（§7-3）
+      assert.match(src, /GUST_GAPS = \[45, 70, 55, 90, 60, 75\]/);
+      assert.match(src, /GUST_FIRST = 20e3, GUST_MAX_PER_PAGE = 40/);
       assert.doesNotMatch(src, /style\.animationDuration/);
+      assert.doesNotMatch(src, /setProperty\('--s[xy]'/);
       assert.equal(src.split('setInterval(').length - 1, 2, 'setIntervalは既存2本のまま');
-      // reduced-motionで新規アニメーション停止＋子葉非表示
+      // reduced-motionで新規アニメーション停止＋飛ぶ葉/風非表示（§7-4）
       const rm = src.slice(src.indexOf('@media(prefers-reduced-motion:reduce)'));
-      assert.match(rm, /\.leaf-fly\{display:none\}/);
+      assert.match(rm, /\.buddy,\.buddy-sh,\.lg \.lf-all,\.lg \.lf,\.lg \.bt,\.ring,\.halo,\.spk,\.wind i\{animation:none!important\}/);
+      assert.match(rm, /\.gust-leaf,\.wind\{display:none\}/);
       // 新規keyframesはtransform/opacityのみ
-      for (const name of ['gm-leaf-sway', 'gm-leaf-drift', 'gm-leaf-gust', 'gm-leaf-sip', 'gm-bolt-zap', 'gm-mote-in']) {
+      for (const name of KF) {
         const start = src.indexOf('@keyframes ' + name);
         let depth = 0, end = start;
         for (let i = src.indexOf('{', start); i < src.length; i++) {
@@ -265,6 +280,32 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
         assert.doesNotMatch(src.slice(start, end), /(?:^|[{;])\s*(width|height|left|top|margin|padding|box-shadow)\s*:/, name);
       }
     }
+    // 拡張とユーザースクリプトでkeyframesの名前と数値が一致（§7-6）
+    const kfOf = src => {
+      const out = {};
+      for (const m of src.matchAll(/@keyframes (gm-[a-z-]+)\{/g)) {
+        let depth = 0, end = m.index;
+        for (let i = src.indexOf('{', m.index); i < src.length; i++) {
+          if (src[i] === '{') depth++;
+          if (src[i] === '}' && --depth === 0) { end = i; break; }
+        }
+        out[m[1]] = src.slice(m.index, end + 1).replace(/\s+/g, '');
+      }
+      return out;
+    };
+    const kfC = kfOf(content), kfU = kfOf(userscript);
+    for (const name of ['gm-buddy-float', 'gm-buddy-shadow', 'gm-leaf-float', 'gm-wind',
+      'gm-buddy-gust', 'gm-leaf-gust', 'gm-gl-x', 'gm-gl-y', 'gm-ring', 'gm-zap',
+      'gm-halo', 'gm-spk', 'gm-gulp', 'gm-shiver', 'gm-buddy-hop']) {
+      assert.equal(kfU[name], kfC[name], name);
+    }
+    for (const name of ['gm-buddy-float', 'gm-ring', 'gm-zap', 'gm-halo', 'gm-spk', 'gm-gulp', 'gm-gl-x']) {
+      assert.ok(kfC[name] && kfU[name], name + ' が両方にある');
+    }
+    // バージョン上げ（§7-7、原因Aの再発防止）
+    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../extension/manifest.json'), 'utf8'));
+    assert.equal(manifest.version, '2.5.0');
+    assert.match(userscript, /^\/\/ @version\s+2\.6\.0$/m);
     assert.doesNotMatch(content, /今日の推定|軽いモードに戻す|\.logo\.leaf/);
     assert.match(content, /location\.reload\(\)/);
     // 注記は e1/v1・popup で同一文言

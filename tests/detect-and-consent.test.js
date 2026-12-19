@@ -302,7 +302,7 @@ describe('同意UI 監査修正 (指摘4: 同意文を表示してそのボタ�
         scrollTop: 99,
         style: {},
         dataset: {},
-        classList: { add() {}, remove() {} },
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
         focused: false,
         setAttribute() {},
         focus() { this.focused = true; },

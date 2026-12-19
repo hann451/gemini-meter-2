@@ -14,7 +14,7 @@ const MAX_DAY_C = 100;               // B-9
 const MAX_DAY_H = 2000000;           // B-9
 
 function clientVersion() {
-  try { return chrome.runtime.getManifest?.().version || '2.4.0'; } catch { return '2.4.0'; }
+  try { return chrome.runtime.getManifest?.().version || '2.5.0'; } catch { return '2.5.0'; }
 }
 
 function makeUuid() {

@@ -355,7 +355,9 @@ describe('同意UI 監査修正 (指摘4: 同意文を表示してそのボタ�
       },
       setInterval: () => 1,
       clearInterval: () => {},
-      setTimeout: fn => { fn(); return 1; },
+      // 長いタイマー（待機アニメーションの静まり待ち等）は即時実行すると再帰するので実行しない
+      setTimeout: (fn, ms) => { if (!(ms >= 5000)) fn(); return 1; },
+      clearTimeout: () => {},
       Date, Math, Number, String, Array, Object, Error, Boolean, Promise
     };
 

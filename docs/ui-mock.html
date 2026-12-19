@@ -10,14 +10,16 @@
   .mock-note{position:fixed;left:16px;bottom:12px;font-size:12px;color:#888;max-width:60vw}
   .demo-btn{position:fixed;left:16px;bottom:56px;min-height:40px;padding:8px 16px;border-radius:999px;border:1.5px solid #2F7D4F;background:#FFFFFF;color:#17301F;font:700 13px/1.4 sans-serif;cursor:pointer;touch-action:manipulation}
   .demo-btn:active{transform:scale(.97)}
+  .demo-btn.gust-btn{bottom:108px}
   @media(prefers-color-scheme:dark){.demo-btn{background:#F7F9F7;color:#17301F;border-color:#2F7D4F}}
   #host{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(24px + env(safe-area-inset-top))}
 </style>
 </head>
 <body>
 <div id="host"></div>
+<button type="button" class="demo-btn gust-btn" id="gustBtn">風で子葉が飛ぶのを再生</button>
 <button type="button" class="demo-btn" id="demoBtn">生成中アニメーションを再生</button>
-<p class="mock-note">UIモック v2（サンプル値: Neon 高・軽い質問の23倍／今日 約7.3 Wh・2回／幅 0.96〜40 Wh）。バッジ2行＋導線ピル＋パネル開状態。ダークモードはOS設定に追従。</p>
+<p class="mock-note">UIモック v2（サンプル値: Neon 高・軽い質問の23倍／今日 約7.3 Wh・2回／幅 0.96〜40 Wh）。バッジ2行＋パネル開状態。待機中は葉がふわっと浮遊し、生成中は稲妻が黄色くチカッと光って葉が吸い込み、考え中は光の粒が吸い込まれます。ダークモードはOS設定に追従。</p>
 <script>
 const host = document.getElementById('host');
 const root = host.attachShadow({ mode: 'open' });
@@ -49,11 +51,51 @@ root.innerHTML = `
   .badge.pop{animation:gm-pop 280ms cubic-bezier(.2,.8,.2,1)}
   @keyframes gm-pop{0%{transform:scale(1);box-shadow:0 0 0 0 rgba(47,125,79,0)}50%{transform:scale(1.04);box-shadow:0 0 0 4px rgba(47,125,79,.18)}100%{transform:scale(1);box-shadow:0 0 0 0 rgba(47,125,79,0)}}
   .badge:focus-visible{outline:2px solid #FFFFFF;outline-offset:0;box-shadow:0 0 0 4px var(--accent)}
-  .close:focus-visible,.guide:focus-visible,.guide-x:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .close:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .logo{width:18px;height:18px;flex-shrink:0;color:var(--leaf)}
   .badge .logo{color:var(--accent-ink)}
   .logo svg{width:100%;height:100%;display:block}
-  /* 生成中エフェクトはバッジ下辺の進み具合バー1本だけ（レビュー§3.1） */
+  /* 葉のアニメーション（設計2026-12-19）: 待機の浮遊・風の子葉・生成中の吸い込み */
+  .lg{display:inline-flex;width:18px;height:18px;flex-shrink:0;position:relative}
+  .lg svg{width:100%;height:100%;overflow:visible}
+  .lg .lf-all{transform-box:view-box;transform-origin:21% 79%}
+  .badge.idle .lg .lf-all{animation:gm-leaf-sway 6400ms cubic-bezier(.45,0,.55,1) infinite alternate}
+  @keyframes gm-leaf-sway{
+    0%{transform:translateY(0) rotate(-3deg)}
+    50%{transform:translateY(-1.2px) rotate(0deg)}
+    100%{transform:translateY(-.4px) rotate(3.5deg)}
+  }
+  .leaf-fly{position:absolute;top:50%;left:13px;width:11px;height:11px;margin-top:-5.5px;pointer-events:none;opacity:0;z-index:1}
+  .leaf-fly svg{width:100%;height:100%;fill:var(--leaf-soft);stroke:var(--leaf);stroke-width:2}
+  .leaf-fly.go{animation:gm-leaf-drift 1900ms linear forwards}
+  @keyframes gm-leaf-drift{
+    0%{opacity:0;transform:translate(0,0) rotate(0)}
+    8%{opacity:1;transform:translate(-6px,-4px) rotate(-30deg);animation-timing-function:cubic-bezier(.3,.6,.5,1)}
+    45%{opacity:.95;transform:translate(-52px,-10px) rotate(-150deg);animation-timing-function:cubic-bezier(.4,0,.6,1)}
+    75%{opacity:.7;transform:translate(-92px,6px) rotate(-230deg)}
+    100%{opacity:0;transform:translate(-128px,18px) rotate(-320deg)}
+  }
+  .badge.gust .lg .lf-all{animation:gm-leaf-gust 900ms both}
+  @keyframes gm-leaf-gust{
+    0%{transform:rotate(0)}
+    25%{transform:rotate(-14deg) translateX(-.5px);animation-timing-function:cubic-bezier(.34,1.56,.64,1)}
+    100%{transform:rotate(0)}
+  }
+  .lg .bt path{transition:fill 300ms ease-out}
+  .badge.gen .lg .bt path{fill:#FFE58A}
+  .badge.gen:not(.gen-det) .lg .bt{animation:gm-bolt-zap 1700ms steps(1,end) infinite}
+  @keyframes gm-bolt-zap{0%,100%{opacity:.6}6%{opacity:1}12%{opacity:.6}}
+  .badge.gen .lg .lf-all{animation:gm-leaf-sip 1100ms cubic-bezier(.45,0,.55,1) infinite}
+  @keyframes gm-leaf-sip{0%,100%{transform:scale(1,1)}40%{transform:scale(.96,1.05)}70%{transform:scale(1.02,.98)}}
+  .lg::before,.lg::after{content:"";position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;border-radius:50%;background:#FFE58A;opacity:0;pointer-events:none}
+  .badge.gen.gen-warm .lg::before{animation:gm-mote-in 1400ms cubic-bezier(.55,0,.8,.4) infinite}
+  .badge.gen.gen-warm .lg::after{animation:gm-mote-in 1400ms cubic-bezier(.55,0,.8,.4) 700ms infinite;--mx:9px;--my:-7px}
+  @keyframes gm-mote-in{
+    0%{opacity:0;transform:translate(var(--mx,10px),var(--my,8px)) scale(1)}
+    20%{opacity:.9}
+    100%{opacity:0;transform:translate(0,0) scale(.2)}
+  }
+  /* 生成中はバッジ下辺の進み具合バー＋葉の吸い込み表現（設計2026-12-19 §4） */
   .gen-bar{position:absolute;left:0;right:0;bottom:0;height:2px;overflow:hidden;opacity:0;pointer-events:none;transition:opacity 300ms ease-out}
   .badge.gen .gen-bar{opacity:1}
   .badge.gen-fade .gen-bar{opacity:0}
@@ -78,10 +120,6 @@ root.innerHTML = `
     padding:4px 12px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:0}
   .chip.show{animation:gm-chip 2000ms linear forwards}
   @keyframes gm-chip{0%{opacity:0;transform:translateY(4px);animation-timing-function:ease-out}9%{opacity:1;transform:translateY(0)}89%{opacity:1;transform:translateY(0);animation-timing-function:ease-in}100%{opacity:0;transform:translateY(-4px)}}
-  .guide-row{display:flex;align-items:center;gap:8px}
-  .guide{appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:40px;padding:5px 12px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation}
-  .guide-x{position:relative;appearance:none;-webkit-appearance:none;background:none;border:none;color:var(--sub);width:28px;height:28px;font-size:14px;cursor:pointer;padding:0}
-  .guide-x::before{content:"";position:absolute;inset:-8px}
   .panel{width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 160px);overflow-y:auto;border-radius:20px}
   .p-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 0}
   .p-title{font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--sub);margin:0}
@@ -135,12 +173,17 @@ root.innerHTML = `
     .gen-dots{display:none}
     .chip{transform:none;transition:opacity 120ms ease-out}
     .chip.show{animation:none;opacity:1;transform:none}
+    .badge.idle .lg .lf-all,.badge.gust .lg .lf-all,.badge.gen .lg .lf-all,
+    .badge.gen .lg .bt,.lg::before,.lg::after{animation:none}
+    .lg::before,.lg::after{opacity:0}
+    .leaf-fly{display:none}
+    .lg .bt path{transition:none}
   }
 </style>
 <div class="wrap">
   <div class="badge-wrap">
-  <button type="button" class="badge" id="badge" aria-expanded="true" aria-busy="false">
-    <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/><path d="M5 19c1.5-4 4-7.5 7.5-10.5"/><path d="M13.5 6.5 10 12h3l-1.8 4.5L15 11h-3z" fill="currentColor" stroke="none"/></svg></span>
+  <button type="button" class="badge idle" id="badge" aria-expanded="true" aria-busy="false">
+    <span class="logo lg" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g class="lf-all"><g class="lf"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/><path d="M5 19c1.5-4 4-7.5 7.5-10.5"/></g><g class="bt"><path d="M13.5 6.5 10 12h3l-1.8 4.5L15 11h-3z" fill="currentColor" stroke="none"/></g></g></svg></span>
     <span class="b-texts b-text">
       <span class="b-main">軽い質問の <span class="num">23</span> 倍</span>
       <span class="b-sub" id="bSub">今日 約7.3 Wh・2回</span>
@@ -148,11 +191,8 @@ root.innerHTML = `
     <span class="chev" aria-hidden="true">▴</span>
     <span class="gen-bar" aria-hidden="true"><i id="genBarFill"></i></span>
   </button>
+  <span class="leaf-fly" id="leafFly" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/></svg></span>
   <div class="chip" id="chip" hidden aria-hidden="true"></div>
-  </div>
-  <div class="guide-row">
-    <button type="button" class="guide glass">モデルを切り替える ›</button>
-    <button type="button" class="guide-x" aria-label="この提案を閉じる">×</button>
   </div>
   <section class="panel glass" aria-label="Gemini電力メーター詳細">
     <div class="p-head"><h2 class="p-title">電力メーター</h2><button type="button" class="close" aria-label="閉じる">×</button></div>
@@ -229,16 +269,33 @@ root.innerHTML = `
 const badge = root.getElementById('badge');
 const bSub = root.getElementById('bSub');
 const chip = root.getElementById('chip');
+const leafFly = root.getElementById('leafFly');
 const barFill = root.getElementById('genBarFill');
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const sig2 = mWh => Number((mWh / 1000).toPrecision(2)).toLocaleString('ja-JP');
 const barScale = (v, lo, hi) => Math.max(0, Math.min(1, Math.log(v / lo) / Math.log(hi / lo)));
 let demoTimers = [];
+let gustCleanup = 0;
+const stopGust = () => {
+  clearTimeout(gustCleanup);
+  leafFly.classList.remove('go'); leafFly.hidden = true;
+  badge.classList.remove('gust');
+};
+document.getElementById('gustBtn').addEventListener('click', () => {
+  if (reduced() || badge.classList.contains('gen')) return;
+  stopGust();
+  leafFly.hidden = false;
+  void leafFly.offsetWidth;
+  leafFly.classList.add('go');
+  badge.classList.add('gust');
+  gustCleanup = setTimeout(stopGust, 1950);
+});
 const later = (fn, ms) => demoTimers.push(setTimeout(fn, ms));
 document.getElementById('demoBtn').addEventListener('click', () => {
   demoTimers.forEach(clearTimeout); demoTimers = [];
   const lo = 700, hi = 20000, finalW = 5400, prevToday = 7300, newToday = prevToday + finalW;
-  badge.classList.remove('gen-det', 'gen-slow', 'gen-finish', 'gen-fade', 'pop');
+  badge.classList.remove('gen-det', 'gen-slow', 'gen-finish', 'gen-fade', 'pop', 'idle', 'gen-warm');
+  stopGust();
   badge.classList.add('gen');
   badge.setAttribute('aria-busy', 'true');
   chip.hidden = true; chip.classList.remove('show');
@@ -252,7 +309,7 @@ document.getElementById('demoBtn').addEventListener('click', () => {
     return;
   }
   bSub.innerHTML = '計算中<span class="gen-dots" aria-hidden="true"><span>・</span><span>・</span><span>・</span></span>';
-  later(() => { bSub.textContent = '考え中 4秒'; }, 1400);
+  later(() => { bSub.textContent = '考え中 4秒'; badge.classList.add('gen-warm'); }, 1400);
   // 出力中: center（出力文字数からの推定の代役）が伸び、shown が0.35ずつ追従。4Hz更新
   let shown = 0, center = 0;
   later(() => {
@@ -261,6 +318,7 @@ document.getElementById('demoBtn').addEventListener('click', () => {
       if (center / lo >= 3) {
         shown = Math.max(shown || lo, (shown || lo) + (center - (shown || lo)) * 0.35);
         badge.classList.add('gen-det');
+        badge.classList.remove('gen-warm');
         barFill.style.transform = `scaleX(${barScale(shown, lo, hi)})`;
         bSub.innerHTML = 'この質問 約<span class="gen-num" aria-hidden="true">' + sig2(shown) + '</span> Wh';
       }
@@ -270,6 +328,7 @@ document.getElementById('demoBtn').addEventListener('click', () => {
     tick();
   }, 2400);
   function finish() {
+    badge.classList.remove('gen-warm');
     badge.setAttribute('aria-busy', 'false');
     bSub.textContent = 'この質問 ' + sig2(finalW) + ' Wh';
     if (!reduced()) {
@@ -286,7 +345,8 @@ document.getElementById('demoBtn').addEventListener('click', () => {
     later(() => { chip.hidden = true; chip.classList.remove('show'); }, 2000);
     // 確定表示600msのあと合計へ（チップ静止300ms後より遅い）
     later(() => {
-      badge.classList.remove('gen', 'gen-det', 'gen-finish', 'gen-fade');
+      badge.classList.remove('gen', 'gen-det', 'gen-finish', 'gen-fade', 'gen-warm');
+      requestAnimationFrame(() => badge.classList.add('idle'));
       if (reduced()) { bSub.textContent = '今日 約' + sig2(newToday) + ' Wh・3回'; return; }
       const c0 = performance.now();
       const step = t => {

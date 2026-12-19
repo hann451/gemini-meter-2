@@ -1734,11 +1734,53 @@
   .badge.pop{animation:gm-pop 280ms cubic-bezier(.2,.8,.2,1)}
   @keyframes gm-pop{0%{transform:scale(1);box-shadow:0 0 0 0 rgba(47,125,79,0)}50%{transform:scale(1.04);box-shadow:0 0 0 4px rgba(47,125,79,.18)}100%{transform:scale(1);box-shadow:0 0 0 0 rgba(47,125,79,0)}}
   .badge:focus-visible{outline:2px solid #FFFFFF;outline-offset:0;box-shadow:0 0 0 4px var(--accent)}
-  .close:focus-visible,.btn:focus-visible,.guide:focus-visible,.guide-x:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .close:focus-visible,.btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .logo{width:18px;height:18px;flex-shrink:0;color:var(--leaf)}
   .badge .logo{color:var(--accent-ink)}
   .logo svg{width:100%;height:100%;display:block}
-  /* 生成中エフェクトはバッジ下辺の進み具合バー1本だけ（レビュー§3.1）。
+  /* 葉のアニメーション（設計2026-12-19）: 待機の浮遊・風の子葉・生成中の吸い込み。
+     動かすのは transform と opacity だけ。葉の付け根は (5,19) なので 21% 79%。 */
+  .lg{display:inline-flex;width:18px;height:18px;flex-shrink:0;position:relative}
+  .lg svg{width:100%;height:100%;overflow:visible}
+  .lg .lf-all{transform-box:view-box;transform-origin:21% 79%}
+  .badge.idle .lg .lf-all{animation:gm-leaf-sway 6400ms cubic-bezier(.45,0,.55,1) infinite alternate}
+  @keyframes gm-leaf-sway{
+    0%{transform:translateY(0) rotate(-3deg)}
+    50%{transform:translateY(-1.2px) rotate(0deg)}
+    100%{transform:translateY(-.4px) rotate(3.5deg)}
+  }
+  .leaf-fly{position:absolute;top:50%;left:13px;width:11px;height:11px;margin-top:-5.5px;pointer-events:none;opacity:0;z-index:1}
+  .leaf-fly svg{width:100%;height:100%;fill:var(--leaf-soft);stroke:var(--leaf);stroke-width:2}
+  .leaf-fly.go{animation:gm-leaf-drift 1900ms linear forwards}
+  @keyframes gm-leaf-drift{
+    0%{opacity:0;transform:translate(0,0) rotate(0)}
+    8%{opacity:1;transform:translate(-6px,-4px) rotate(-30deg);animation-timing-function:cubic-bezier(.3,.6,.5,1)}
+    45%{opacity:.95;transform:translate(-52px,-10px) rotate(-150deg);animation-timing-function:cubic-bezier(.4,0,.6,1)}
+    75%{opacity:.7;transform:translate(-92px,6px) rotate(-230deg)}
+    100%{opacity:0;transform:translate(-128px,18px) rotate(-320deg)}
+  }
+  .badge.gust .lg .lf-all{animation:gm-leaf-gust 900ms both}
+  @keyframes gm-leaf-gust{
+    0%{transform:rotate(0)}
+    25%{transform:rotate(-14deg) translateX(-.5px);animation-timing-function:cubic-bezier(.34,1.56,.64,1)}
+    100%{transform:rotate(0)}
+  }
+  /* 生成中: 稲妻は塗りなので fill を温かい黄へ（1回だけの transition）＋たまにチカッ */
+  .lg .bt path{transition:fill 300ms ease-out}
+  .badge.gen .lg .bt path{fill:#FFE58A}
+  .badge.gen:not(.gen-det) .lg .bt{animation:gm-bolt-zap 1700ms steps(1,end) infinite}
+  @keyframes gm-bolt-zap{0%,100%{opacity:.6}6%{opacity:1}12%{opacity:.6}}
+  .badge.gen .lg .lf-all{animation:gm-leaf-sip 1100ms cubic-bezier(.45,0,.55,1) infinite}
+  @keyframes gm-leaf-sip{0%,100%{transform:scale(1,1)}40%{transform:scale(.96,1.05)}70%{transform:scale(1.02,.98)}}
+  .lg::before,.lg::after{content:"";position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;border-radius:50%;background:#FFE58A;opacity:0;pointer-events:none}
+  .badge.gen.gen-warm .lg::before{animation:gm-mote-in 1400ms cubic-bezier(.55,0,.8,.4) infinite}
+  .badge.gen.gen-warm .lg::after{animation:gm-mote-in 1400ms cubic-bezier(.55,0,.8,.4) 700ms infinite;--mx:9px;--my:-7px}
+  @keyframes gm-mote-in{
+    0%{opacity:0;transform:translate(var(--mx,10px),var(--my,8px)) scale(1)}
+    20%{opacity:.9}
+    100%{opacity:0;transform:translate(0,0) scale(.2)}
+  }
+  /* 生成中はバッジ下辺の進み具合バー＋葉の吸い込み表現（設計2026-12-19 §4）。
      受付・思考中は幅30%の帯が流れ、出力中は対数位置まで伸びる確定表示になる。 */
   .gen-bar{position:absolute;left:0;right:0;bottom:0;height:2px;overflow:hidden;opacity:0;pointer-events:none;transition:opacity 300ms ease-out}
   .badge.gen .gen-bar{opacity:1}
@@ -1766,12 +1808,6 @@
   .chip.show{animation:gm-chip 2000ms linear forwards}
   @keyframes gm-chip{0%{opacity:0;transform:translateY(4px);animation-timing-function:ease-out}9%{opacity:1;transform:translateY(0)}89%{opacity:1;transform:translateY(0);animation-timing-function:ease-in}100%{opacity:0;transform:translateY(-4px)}}
   .chip.partial{color:var(--sub)}
-  /* 導線ピル（×5以上） */
-  .guide-row{pointer-events:auto;display:flex;align-items:center;gap:8px}
-  .guide{appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:40px;padding:5px 12px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 120ms ease-out}
-  .guide:active{transform:scale(.97) translateY(1px)}
-  .guide-x{position:relative;appearance:none;-webkit-appearance:none;background:none;border:none;color:var(--sub);width:28px;height:28px;font-size:14px;cursor:pointer;padding:0;touch-action:manipulation}
-  .guide-x::before{content:"";position:absolute;inset:-8px}
   /* パネル */
   .panel{pointer-events:auto;width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 124px);overflow-y:auto;border-radius:20px;transform-origin:top right}
   .panel.opening{animation:gm-in 280ms cubic-bezier(.22,1,.36,1)}
@@ -1849,7 +1885,7 @@
   .opt-link{appearance:none;-webkit-appearance:none;background:none;border:none;padding:10px 0;color:var(--sub);font:inherit;font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
   .note{border-top:1px solid var(--line);padding-top:10px;font-size:11px;line-height:1.55;color:var(--sub);margin:0}
   @media(prefers-reduced-motion:reduce){
-    .badge,.guide,.close,.btn,.bar i{transition:none}
+    .badge,.close,.btn,.bar i{transition:none}
     .badge.gen .gen-bar i,.gen-dots span{animation:none}
     .badge.gen:not(.gen-det) .gen-bar{opacity:0}
     .badge.gen-det .gen-bar i{transition:none}
@@ -1857,6 +1893,11 @@
     .badge.pop{animation:none}
     .chip{transform:none;transition:opacity 120ms ease-out}
     .chip.show{animation:none;opacity:1;transform:none}
+    .badge.idle .lg .lf-all,.badge.gust .lg .lf-all,.badge.gen .lg .lf-all,
+    .badge.gen .lg .bt,.lg::before,.lg::after{animation:none}
+    .lg::before,.lg::after{opacity:0}
+    .leaf-fly{display:none}
+    .lg .bt path{transition:none}
     .panel.opening,.panel.closing{animation:gm-fade 120ms ease-out}
     @keyframes gm-fade{from{opacity:0}to{opacity:1}}
   }
@@ -1864,7 +1905,7 @@
 <div class="wrap">
   <div class="badge-wrap">
   <button type="button" class="badge" aria-expanded="false" aria-controls="gm-panel" aria-busy="false">
-    <span class="logo" data-f="bLogo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/><path d="M5 19c1.5-4 4-7.5 7.5-10.5"/><path d="M13.5 6.5 10 12h3l-1.8 4.5L15 11h-3z" fill="currentColor" stroke="none"/></svg></span>
+    <span class="logo lg" data-f="bLogo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g class="lf-all"><g class="lf"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/><path d="M5 19c1.5-4 4-7.5 7.5-10.5"/></g><g class="bt"><path d="M13.5 6.5 10 12h3l-1.8 4.5L15 11h-3z" fill="currentColor" stroke="none"/></g></g></svg></span>
     <span class="b-texts b-text">
       <span class="b-main" data-f="bMult">軽い質問なみ</span>
       <span class="b-sub" data-f="bSub">今日 0 Wh・0回</span>
@@ -1872,13 +1913,10 @@
     <span class="chev" aria-hidden="true">▾</span>
     <span class="gen-bar" aria-hidden="true"><i data-f="genBarFill"></i></span>
   </button>
+  <span class="leaf-fly" data-f="leafFly" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/></svg></span>
   <div class="chip" data-f="chip" hidden aria-hidden="true"></div>
   </div>
   <div class="sr-only" data-f="live" aria-live="polite"></div>
-  <div class="guide-row" hidden>
-    <button type="button" class="guide glass" data-f="guideBtn">モデルを切り替える ›</button>
-    <button type="button" class="guide-x" data-f="guideX" aria-label="この提案を閉じる">×</button>
-  </div>
   <section id="gm-panel" class="panel glass" aria-label="Gemini電力メーター詳細" hidden>
     <div class="p-head">
       <h2 class="p-title">電力メーター</h2>
@@ -1921,7 +1959,6 @@
           <div class="gauge-ticks"><span>軽い</span><span>×10</span><span>×100</span></div>
         </div>
         <div class="warn" data-f="modelWarn" hidden></div>
-        <span class="muted" data-f="guideNote" hidden></span>
       </div>
 
       <div class="sec">
@@ -2004,7 +2041,6 @@
   </section>
 </div>`;
   const badge = root.querySelector('.badge');
-  const guideRow = root.querySelector('.guide-row');
   const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   // バッジ上段: 数字だけ大きく（17px/700）、他は12px（設計書§1）
   const renderMult = (el, m, kind) => {
@@ -2056,16 +2092,6 @@
   const gaugePos = m => Math.max(0, Math.min(1, Math.log10(Math.max(1, m || 1)) / 2));
   // 幅バー位置: 0.1〜100 Wh の対数スケール
   const rangePos = wh => Math.max(0, Math.min(1, (Math.log10(Math.max(0.1, wh || 0.1)) + 1) / 3));
-  /* 導線ピル: 閾値 ×5（深い思考・上位モデル×思考で超える水準。content.js と共通）。
-     1セッション最大3回、閉じたら再表示なし。自動切替はしない。 */
-  const GUIDE_MULT = 5, GUIDE_MAX = 3;
-  let guideShown = 0, guideDismissed = false, guideActive = false, guideNote = '';
-  const updateGuide = mult => {
-    const heavy = mult >= GUIDE_MULT;
-    if (heavy && !guideActive && !guideDismissed && guideShown < GUIDE_MAX) guideShown++;
-    guideActive = heavy;
-    guideRow.hidden = !(heavy && !guideDismissed && guideShown > 0 && guideShown <= GUIDE_MAX);
-  };
   const drawWeekBars = values => {
     const wrap = f('weekBars');
     if (!wrap || typeof wrap.replaceChildren !== 'function') return;
@@ -2120,6 +2146,78 @@
     chipHideTimer: 0, chipRemoveTimer: 0, countAnim: 0, countDelayTimer: 0, finishTimer: 0,
     consumed: new Set()
   };
+  /* ---- 待機の浮遊と風の子葉（設計2026-12-19 §2 §3 §5） ----
+     .idle は入力が5秒静まったら付け、最後の入力から10分で外して完全に止める。
+     ガストは決め打ちの間隔列を回し（乱数なし）、1ページ最大8回。 */
+  const leafFly = f('leafFly');
+  const GUST_GAPS = [170, 230, 195, 260, 215]; // 秒
+  const GUST_FIRST = 120e3, GUST_MAX_PER_PAGE = 8;
+  let gustTimer = 0, gustCleanupTimer = 0, gustIdx = 0, gustCount = 0;
+  let idleTimer = 0, lastInputT = Date.now(), lastScrollT = 0;
+  const setIdle = () => {
+    const since = Date.now() - lastInputT;
+    badge.classList.toggle('idle',
+      gen.active.size === 0 && !badge.classList.contains('gen') &&
+      !document.hidden && since > 5e3 && since <= 600e3);
+  };
+  const scheduleIdleCheck = () => {
+    clearTimeout(idleTimer);
+    const since = Date.now() - lastInputT;
+    if (since > 600e3) return; // 眠ったまま。入力・ポインタ・復帰で再開する
+    idleTimer = setTimeout(() => { setIdle(); scheduleIdleCheck(); },
+      since <= 5e3 ? 5e3 - since + 50 : 600e3 - since + 50);
+  };
+  const noteActivity = () => {
+    lastInputT = Date.now();
+    badge.classList.remove('idle');
+    scheduleIdleCheck();
+  };
+  document.addEventListener('input', noteActivity, { passive: true });
+  document.addEventListener('keydown', noteActivity, { passive: true });
+  document.addEventListener('pointerdown', noteActivity, { passive: true });
+  document.addEventListener('scroll', () => { lastScrollT = Date.now(); },
+    { capture: true, passive: true });
+  const canGust = () =>
+    !reduced() && !document.hidden && gen.active.size === 0 &&
+    !badge.classList.contains('gen') && !badge.classList.contains('gust') &&
+    !open && f('chip').hidden && !badge.matches(':hover,:focus-within') &&
+    Date.now() - lastInputT > 15e3 && Date.now() - lastScrollT > 4e3 &&
+    gustCount < GUST_MAX_PER_PAGE;
+  const scheduleGust = ms => {
+    clearTimeout(gustTimer);
+    if (document.hidden) return; // 裏に回ったら予約しない（復帰時に再予約）
+    gustTimer = setTimeout(runGust, ms);
+  };
+  const runGust = () => {
+    if (!canGust()) { scheduleGust(60e3); return; }
+    gustCount++;
+    leafFly.hidden = false;
+    leafFly.classList.remove('go'); void leafFly.offsetWidth; leafFly.classList.add('go');
+    badge.classList.add('gust');
+    clearTimeout(gustCleanupTimer);
+    gustCleanupTimer = setTimeout(() => {
+      leafFly.classList.remove('go'); leafFly.hidden = true; badge.classList.remove('gust');
+    }, 1950);
+    scheduleGust(GUST_GAPS[gustIdx++ % GUST_GAPS.length] * 1000);
+  };
+  const stopGust = () => {
+    clearTimeout(gustCleanupTimer);
+    leafFly.classList.remove('go'); leafFly.hidden = true;
+    badge.classList.remove('gust');
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      badge.classList.remove('idle');
+      clearTimeout(gustTimer); clearTimeout(idleTimer);
+      stopGust();
+    } else {
+      lastInputT = Date.now(); // 復帰を活動として扱い、5秒後に浮遊へ戻す
+      scheduleIdleCheck();
+      scheduleGust(60e3);
+    }
+  });
+  scheduleIdleCheck();
+  scheduleGust(GUST_FIRST);
   const genToday = () => {
     if (GM.e1Enabled(o) && !o.v1Fallback) {
       const td = GM.todayE1(o);
@@ -2162,6 +2260,7 @@
     const showNum = gen.displayed || (gen.hasOut && gen.lo > 0 && gen.center / gen.lo >= 3);
     const phase = showNum ? 'out' : (reduced() ? 'calc' : (elapsed > 3000 ? 'think' : 'wait'));
     badge.classList.toggle('gen-slow', !showNum && elapsed > 12000);
+    badge.classList.toggle('gen-warm', phase === 'think'); // 考え中だけ光の粒。数字表示では止める
     if (showNum) setGenBar(true, genBarScale(gen.shown, gen.lo, gen.hi));
     else setGenBar(false, 0);
     if (el.dataset.phase !== phase) {
@@ -2287,9 +2386,10 @@
     gen.shown = 0;
     gen.displayed = false;
     if (!final) {
-      badge.classList.remove('gen', 'gen-slow', 'gen-det', 'gen-finish', 'gen-fade');
+      badge.classList.remove('gen', 'gen-slow', 'gen-det', 'gen-finish', 'gen-fade', 'gen-warm');
       badge.setAttribute('aria-busy', 'false');
       countUpToday();
+      requestAnimationFrame(setIdle);
       return;
     }
     const el = f('bSub');
@@ -2306,11 +2406,13 @@
       setTimeout(() => badge.classList.add('gen-fade'), 200);
     }
     clearTimeout(gen.finishTimer);
+    badge.classList.remove('gen-warm');
     gen.finishTimer = setTimeout(() => {
       gen.finishTimer = 0;
-      badge.classList.remove('gen', 'gen-slow', 'gen-det', 'gen-finish', 'gen-fade');
+      badge.classList.remove('gen', 'gen-slow', 'gen-det', 'gen-finish', 'gen-fade', 'gen-warm');
       badge.setAttribute('aria-busy', 'false');
       countUpToday();
+      requestAnimationFrame(setIdle);
     }, 600);
   };
   const onGenStartUI = (eid, feat) => {
@@ -2320,7 +2422,8 @@
     });
     clearTimeout(gen.finishTimer); gen.finishTimer = 0;
     cancelAnimationFrame(gen.countAnim);
-    badge.classList.remove('gen-finish', 'gen-fade');
+    badge.classList.remove('gen-finish', 'gen-fade', 'idle', 'gen-warm');
+    stopGust();
     if (gen.active.size === 0) {
       gen.startedAt = Date.now();
       gen.prevTodayMwh = genToday().w;
@@ -2425,24 +2528,6 @@
       panel.hidden = true;
     }
   };
-  f('guideBtn').addEventListener('click', () => {
-    let target = null;
-    for (const el of document.querySelectorAll('button, [role="button"]')) {
-      if (el.closest && el.closest('#gemini-power-meter')) continue;
-      const t = el.textContent && el.textContent.trim();
-      if (!t || t.length > 30) continue;
-      const r = el.getBoundingClientRect && el.getBoundingClientRect();
-      if (r && (r.top < 0 || r.top > 240)) continue;
-      if (GM_DETECT.parseModelAndThink(t, '').model !== 'unk') { target = el; break; }
-    }
-    if (target) { target.click(); guideDismissed = true; guideRow.hidden = true; }
-    else {
-      guideNote = '画面上部のモデル名をタップすると、モデルを切り替えられます。';
-      setOpen(true);
-      draw();
-    }
-  });
-  f('guideX').addEventListener('click', () => { guideDismissed = true; guideRow.hidden = true; });
 
   badge.addEventListener('click', () => setOpen(!open));
   closeBtn.addEventListener('click', () => { setOpen(false); badge.focus(); });
@@ -2649,11 +2734,8 @@
 
     renderBadgeMult(badgeMult, modeKnown ? 'mode' : 'unknown');
     setNormalSub(td.w, td.c);
-    updateGuide(modeKnown ? modeMult : 0);
     drawModeHead(badgeMult, modeKnown ? 'mode' : 'unknown',
       modeKnown ? modeLabel(lastMode) : '今日の平均');
-    f('guideNote').hidden = !guideNote;
-    f('guideNote').textContent = guideNote;
 
     showConsent = false;
     f('consentBox').hidden = true;
@@ -2750,9 +2832,7 @@
     const unconsented = !o.cvPrompted && !GM.optedIn(o);
     renderBadgeMult(1, unconsented ? 'unconsented' : 'mode');
     setNormalSub(n * 240, n);
-    updateGuide(0);
     drawModeHead(1, unconsented ? 'unconsented' : 'mode', '1回あたり');
-    f('guideNote').hidden = true;
 
     const showConsentPrompt = !GM.optedIn(o) && (!o.cvPrompted || showConsent);
     f('consentBox').hidden = !showConsentPrompt;

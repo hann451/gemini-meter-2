@@ -240,7 +240,31 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     assert.match(content, /\.chip\{position:absolute;top:calc\(100% \+ 6px\);right:0/);
     assert.doesNotMatch(content, /aria-label="電力メーター"/);
     assert.match(content, /\.b-text\{[^}]*min-width:9\.5em/);
-    assert.match(content, /モデルを切り替える ›/);
+    const userscript = fs.readFileSync(path.resolve(__dirname, '../userscript/gemini-meter.user.js'), 'utf8');
+    for (const src of [content, userscript]) {
+      // 導線ピル削除（design-animation-claude §1）
+      assert.doesNotMatch(src, /モデルを切り替える|guide-row|guideBtn|guideX|GUIDE_MULT|updateGuide|guideNote/);
+      // 葉アニメーション（§2〜§4）
+      for (const name of ['gm-leaf-sway', 'gm-leaf-drift', 'gm-leaf-gust', 'gm-leaf-sip', 'gm-bolt-zap', 'gm-mote-in']) {
+        assert.match(src, new RegExp('@keyframes ' + name), name);
+      }
+      assert.match(src, /GUST_GAPS = \[170, 230, 195, 260, 215\]/);
+      assert.doesNotMatch(src, /style\.animationDuration/);
+      assert.equal(src.split('setInterval(').length - 1, 2, 'setIntervalは既存2本のまま');
+      // reduced-motionで新規アニメーション停止＋子葉非表示
+      const rm = src.slice(src.indexOf('@media(prefers-reduced-motion:reduce)'));
+      assert.match(rm, /\.leaf-fly\{display:none\}/);
+      // 新規keyframesはtransform/opacityのみ
+      for (const name of ['gm-leaf-sway', 'gm-leaf-drift', 'gm-leaf-gust', 'gm-leaf-sip', 'gm-bolt-zap', 'gm-mote-in']) {
+        const start = src.indexOf('@keyframes ' + name);
+        let depth = 0, end = start;
+        for (let i = src.indexOf('{', start); i < src.length; i++) {
+          if (src[i] === '{') depth++;
+          if (src[i] === '}' && --depth === 0) { end = i; break; }
+        }
+        assert.doesNotMatch(src.slice(start, end), /(?:^|[{;])\s*(width|height|left|top|margin|padding|box-shadow)\s*:/, name);
+      }
+    }
     assert.doesNotMatch(content, /今日の推定|軽いモードに戻す|\.logo\.leaf/);
     assert.match(content, /location\.reload\(\)/);
     // 注記は e1/v1・popup で同一文言

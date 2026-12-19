@@ -16,7 +16,7 @@ const { GM_DETECT: extDetect } = require(path.join(rootDir, 'extension/detect.js
 const extGM = require(path.join(rootDir, 'extension/common.js'));
 
 // 2. userscript 本体を VM サンドボックス上で読み込み、内部ロジックを取り出す
-const usPath = path.join(__dirname, 'gemini-meter.user.js');
+const usPath = path.join(rootDir, 'userscript/gemini-meter.user.js');
 const usSource = fs.readFileSync(usPath, 'utf8');
 const sandbox = {
   console,

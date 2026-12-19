@@ -6,7 +6,12 @@
 - App StoreのUserscripts画面: video/75/...mp4
 個人情報区間(共有シート連絡先、iCloudファイル一覧、最近使った項目、
 アプリライブラリ、設定の氏名/Wi-Fi名)は使わない。ステータスバーは
-全フレームで切り落とす。このiPhone内のフォルダ一覧はUserscripts以外をぼかす。
+全フレームで切り落とし、代わりにDynamic Islandだけの上端帯を描く
+(時刻・電池は出さない)。このiPhone内のフォルダ一覧はUserscripts以外をぼかす。
+
+レイアウトは下の「共有ジオメトリ」定数だけで決まる。iPhoneフレーム
+(チタニウム縁+黒ベゼル+側面ボタン)、画面、Dynamic Island、ポインター
+座標はすべてこの定数から計算する。
 """
 import subprocess, shutil
 from pathlib import Path
@@ -30,6 +35,37 @@ BG=(243,246,244); INK=(29,42,32); SUB=(85,102,90); GREEN=(31,110,70)
 GREEN_D=(24,88,56); SOFT=(227,241,230); LINE=(205,220,210); WHITE=(255,255,255)
 BAND=(20,42,30); WARN_BG=(253,243,220); WARN=(146,96,16)
 
+# ---------------- 共有ジオメトリ ----------------
+# 元動画 720x1560 から切り出す範囲(ステータスバー+下部ツールバーを除く)
+CROP=(0,100,720,1430)                      # 720x1330
+CROP_W,CROP_H=CROP[2]-CROP[0],CROP[3]-CROP[1]
+CW=300                                     # 画面内容の幅
+CH=round(CW*CROP_H/CROP_W)                 # 554 (比率を維持し歪ませない)
+STRIP=36                                   # Dynamic Island用の上端帯
+SCREEN_W,SCREEN_H=CW,STRIP+CH              # 300x590
+RIM,BEZEL=3,8                              # チタニウム縁, 黒ベゼル
+FRAME=RIM+BEZEL
+PHONE_W,PHONE_H=SCREEN_W+2*FRAME,SCREEN_H+2*FRAME   # 322x612
+PX=60; PY=(STAGE-PHONE_H)//2               # 本体左上
+SX,SY=PX+FRAME,PY+FRAME                    # 画面左上
+CONTENT_X,CONTENT_Y=SX,SY+STRIP            # 収録内容の左上
+SCREEN_R=40; PHONE_R=SCREEN_R+FRAME        # 角丸(同心)
+ISL_W,ISL_H,ISL_TOP=96,26,7                # Dynamic Island(画面座標)
+TEXT_X=440                                 # 右の手順テキスト開始位置
+assert PY>=8 and PY+PHONE_H<=STAGE-8, "phone must fit the stage"
+assert PX+PHONE_W+4<TEXT_X-16, "phone must not touch the step list"
+
+TI_DARK=(98,97,93); TI_LIGHT=(184,182,176); TI_MID=(136,134,129)
+BEZEL_C=(10,10,12)
+# Dynamic Island の見え方(暗い上端帯でも島と分かるように縁とハイライトを付ける)
+ISL_RIM=(92,95,104)       # 外周の薄い縁取り
+ISL_HL=(58,60,68)         # 上辺の細いハイライト
+CAM_RING=(44,48,62); CAM_LENS=(18,24,46); CAM_GLINT=(150,170,215)
+
+def screen_xy(u,v):
+    """収録内容上の正規化座標(u,v)をキャンバス座標へ。ポインター共通。"""
+    return CONTENT_X+u*CW, CONTENT_Y+v*CH
+
 STEPS=[
  "1. Userscriptsアプリを入れる",
  "2. GitHubで userscript フォルダを開く",
@@ -45,7 +81,8 @@ SCENES=[
  (VID_GH,5.6,8.6,1.5,2,"gemini-meter.user.js を開く",False),
  (VID_GH,9.2,13.0,1.5,2,"メニューから Download → ダウンロード",False),
  (VID_GH,16.9,18.9,1.0,3,"ダウンロード完了。共有から「ファイルに保存」",False),
- (VID_GH,36.8,39.6,1.0,4,"このiPhone内 → Userscriptsフォルダ",True),
+ (VID_GH,36.8,37.45,0.7,4,"このiPhone内 → Userscriptsフォルダ",True),
+ (VID_GH,38.2,39.6,1.0,4,"Userscriptsフォルダを開いて「保存」",False),
  (VID_GH,41.9,43.25,1.0,4,"保存名は gemini-meter.user.js（.js必須）",False),
  (VID_B7,2.2,4.3,1.4,5,"SafariでGemini→メニュー→Userscripts",False),
  (VID_B7,4.6,6.3,1.0,5,"「常に許可」を選ぶ",False),
@@ -53,6 +90,126 @@ SCENES=[
  (VID_B7,10.6,13.3,1.3,5,"同意すると計測スタート（Neon高・約23倍）",False),
 ]
 
+# 各場面のポインター軌跡 (進行度, 横位置, 縦位置) とタップ時刻(進行度)
+# 横・縦は収録内容(CROP後)に対する正規化座標。screen_xy()で変換する。
+POINTERS=[
+ ([(0,.50,.45),(.55,.42,.20),(1,.42,.20)],[.7]),          # App Store: クラウドのダウンロードアイコン
+ ([(0,.50,.55),(.65,.18,.82),(1,.18,.82)],[.82]),
+ ([(0,.50,.55),(.65,.24,.49),(1,.24,.49)],[.82]),
+ ([(0,.60,.35),(.14,.95,.23),(.38,.30,.08),(.72,.79,.29),(1,.79,.29)],[.18,.45,.88]),
+ ([(0,.50,.45),(.14,.18,.21),(.45,.40,.15),(1,.40,.15)],[.2,.78]),
+ ([(0,.55,.50),(.6,.175,.185),(1,.175,.185)],[.78]),
+ ([(0,.50,.50),(.6,.925,.04),(1,.925,.04)],[.82]),
+ ([(0,.50,.40),(.5,.50,.04),(1,.50,.04)],[.65]),
+ ([(0,.85,.18),(.65,.42,.67),(1,.42,.67)],[.85]),
+ ([(0,.42,.67),(.55,.50,.425),(1,.50,.425)],[.78]),       # 「常に許可」ボタン
+ ([(0,.50,.425),(.35,.50,.425),(.75,.87,.145),(1,.87,.145)],[.5,.9]),
+ ([(0,.87,.17),(.25,.92,.55),(.6,.40,.665),(1,.40,.665)],[.32,.82]),
+]
+CLOSE_POINTER=([(0,.55,.45),(.35,.80,.235),(1,.80,.235)],[.5,.85])  # 締め: バッジ
+RIPPLE_LEN=0.16
+
+def pointer_at(spec,p):
+    keys,taps=spec
+    if p<=keys[0][0]: u,v=keys[0][1],keys[0][2]
+    elif p>=keys[-1][0]: u,v=keys[-1][1],keys[-1][2]
+    else:
+        for (p0,u0,v0),(p1,u1,v1) in zip(keys,keys[1:]):
+            if p0<=p<=p1:
+                t=(p-p0)/max(1e-6,p1-p0); t=t*t*(3-2*t)  # smoothstep
+                u,v=u0+(u1-u0)*t,v0+(v1-v0)*t; break
+    ripple=None
+    for tp in taps:
+        dt=p-tp
+        if 0<=dt<RIPPLE_LEN: ripple=dt/RIPPLE_LEN
+    return u,v,ripple
+
+def draw_pointer(img,spec,p):
+    """ポインターは毎フレーム新しいレイヤーに1つだけ描く(残像なし)。"""
+    u,v,ripple=pointer_at(spec,p)
+    cx,cy=screen_xy(u,v)
+    ov=Image.new("RGBA",(W,H),(0,0,0,0)); d=ImageDraw.Draw(ov)
+    if ripple is not None:
+        r=14+28*ripple; a=int(200*(1-ripple))
+        d.ellipse([cx-r,cy-r,cx+r,cy+r],outline=(46,160,90,a),width=4)
+    r=12 if ripple is None else 10
+    d.ellipse([cx-r,cy-r,cx+r,cy+r],fill=(46,160,90,110),outline=(255,255,255,235),width=3)
+    d.ellipse([cx-3,cy-3,cx+3,cy+3],fill=(255,255,255,255))
+    return Image.alpha_composite(img.convert("RGBA"),ov).convert("RGB")
+
+# ---------------- iPhoneフレーム(静的部分は1回だけ生成) ----------------
+_cache={}
+
+def phone_base():
+    """背景+影+側面ボタン+チタニウム縁+黒ベゼルを描いた土台画像。"""
+    if "base" in _cache: return _cache["base"]
+    base=Image.new("RGBA",(W,H),BG+(255,))
+    # 影
+    sh=Image.new("RGBA",(W,H),(0,0,0,0))
+    ImageDraw.Draw(sh).rounded_rectangle([PX+2,PY+8,PX+PHONE_W-2,PY+PHONE_H+4],
+        radius=PHONE_R,fill=(20,40,28,70))
+    base=Image.alpha_composite(base,sh.filter(ImageFilter.GaussianBlur(10)))
+    d=ImageDraw.Draw(base)
+    # 側面ボタン(本体の下に描き、縁から3pxだけ出す)
+    def btn(x0,x1,y0,y1):
+        d.rounded_rectangle([x0,y0,x1,y1],radius=2,fill=TI_MID,outline=TI_DARK)
+    L0,L1=PX-3,PX+4
+    btn(L0,L1,PY+104,PY+130)   # アクションボタン
+    btn(L0,L1,PY+156,PY+202)   # 音量+
+    btn(L0,L1,PY+214,PY+260)   # 音量-
+    R0,R1=PX+PHONE_W-4,PX+PHONE_W+3
+    btn(R0,R1,PY+172,PY+252)   # サイドボタン(電源)
+    # 本体: チタニウム縁(暗→明ハイライト→中間)→黒ベゼル
+    x0,y0,x1,y1=PX,PY,PX+PHONE_W-1,PY+PHONE_H-1
+    d.rounded_rectangle([x0,y0,x1,y1],radius=PHONE_R,fill=TI_DARK)
+    d.rounded_rectangle([x0+1,y0+1,x1-1,y1-1],radius=PHONE_R-1,fill=TI_LIGHT)
+    d.rounded_rectangle([x0+2,y0+2,x1-2,y1-2],radius=PHONE_R-2,fill=TI_MID)
+    d.rounded_rectangle([x0+RIM,y0+RIM,x1-RIM,y1-RIM],radius=PHONE_R-RIM,fill=BEZEL_C)
+    _cache["base"]=base.convert("RGB")
+    return _cache["base"]
+
+def screen_mask():
+    if "mask" not in _cache:
+        m=Image.new("L",(SCREEN_W,SCREEN_H),0)
+        ImageDraw.Draw(m).rounded_rectangle([0,0,SCREEN_W-1,SCREEN_H-1],radius=SCREEN_R,fill=255)
+        _cache["mask"]=m
+    return _cache["mask"]
+
+def island_layer():
+    """Dynamic Island(縁取り+上辺ハイライト+カメラ)を4倍で描いて縮小した RGBA。"""
+    if "island" in _cache: return _cache["island"]
+    S=4; pad=2
+    w,h=(ISL_W+2*pad)*S,(ISL_H+2*pad)*S
+    lay=Image.new("RGBA",(w,h),(0,0,0,0)); d=ImageDraw.Draw(lay)
+    # 外周の薄い縁取り(1.5px相当)
+    o=int(0.5*S)
+    d.rounded_rectangle([o,o,w-1-o,h-1-o],radius=(ISL_H//2+pad)*S-o,fill=ISL_RIM+(255,))
+    # 本体の黒ピル
+    x0,y0=pad*S,pad*S; x1,y1=w-1-pad*S,h-1-pad*S
+    d.rounded_rectangle([x0,y0,x1,y1],radius=ISL_H//2*S,fill=(0,0,0,255))
+    # 上辺の細いハイライト(左右の丸みの内側だけ)
+    r=ISL_H//2*S
+    d.line([(x0+r,y0+S),(x1-r,y0+S)],fill=ISL_HL+(255,),width=S)
+    # カメラ(右寄り): リング→レンズ→光の点
+    cx,cy=x1-14*S,(y0+y1)/2
+    d.ellipse([cx-6*S,cy-6*S,cx+6*S,cy+6*S],fill=CAM_RING+(255,))
+    d.ellipse([cx-4*S,cy-4*S,cx+4*S,cy+4*S],fill=CAM_LENS+(255,))
+    d.ellipse([cx-2.6*S,cy-2.6*S,cx-0.6*S,cy-0.6*S],fill=CAM_GLINT+(255,))
+    lay=lay.resize((ISL_W+2*pad,ISL_H+2*pad),Image.LANCZOS)
+    _cache["island"]=(lay,pad)
+    return _cache["island"]
+
+def render_screen(phone_im):
+    """上端帯(内容最上部の色)+Dynamic Island+収録内容。時刻・電池は描かない。"""
+    top=phone_im.crop((0,0,phone_im.width,8)).resize((1,1),Image.BOX).getpixel((0,0))
+    scr=Image.new("RGB",(SCREEN_W,SCREEN_H),top)
+    scr.paste(phone_im.resize((CW,CH),Image.LANCZOS),(0,STRIP))
+    lay,pad=island_layer()
+    ix=(SCREEN_W-ISL_W)//2
+    scr.paste(lay,(ix-pad,ISL_TOP-pad),lay)
+    return scr
+
+# ---------------- 素材処理 ----------------
 def blur_region(im,box,block=22):
     x0,y0,x1,y1=box; reg=im.crop(box)
     small=reg.resize((max(1,(x1-x0)//block),max(1,(y1-y0)//block)),Image.BILINEAR)
@@ -60,33 +217,26 @@ def blur_region(im,box,block=22):
 
 def extract(video,start,end,speed,blur,tag):
     d=WORK/tag; d.mkdir(parents=True,exist_ok=True)
-    dur=(end-start)/speed
     subprocess.run(["ffmpeg","-y","-loglevel","error","-ss",str(start),"-i",str(video),
         "-t",str(end-start),"-vf",f"setpts=PTS/{speed},fps={FPS}",
         str(d/"%04d.jpg")],check=True)
     frames=[]
     for p in sorted(d.glob("*.jpg")):
         im=Image.open(p).convert("RGB")  # 720x1560
-        if blur:  # フォルダ一覧: Userscriptsのマス以外をぼかす
-            blur_region(im,(0,170,720,345))
-            blur_region(im,(245,470,720,1420))
-            blur_region(im,(0,845,245,1420))
-        im=im.crop((0,100,720,1430))  # ステータスバー+Safariツールバー切り落とし
-        frames.append(im)
+        if blur:  # フォルダ一覧: Userscriptsのマス(x<240,y285-600: アイコン+ラベル+項目数)だけ鮮明に残す
+            blur_region(im,(0,190,720,285))     # 上段見出し・パス
+            blur_region(im,(240,285,720,1420))  # 右側の他フォルダ
+            blur_region(im,(0,600,240,1420))    # 左列の下段フォルダ(ラベル y547-575 より下から)
+        frames.append(im.crop(CROP))  # ステータスバー+Safariツールバー切り落とし
     return frames
 
-def compose(phone_im,step,caption,warn=False):
-    img=Image.new("RGB",(W,H),BG); d=ImageDraw.Draw(img)
-    # phone left
-    px,py,pw,ph=52,16,336,608
-    d.rounded_rectangle([px,py,px+pw,py+ph],radius=42,fill=(24,28,26))
-    inner=phone_im.resize((pw-16,ph-16),Image.LANCZOS).convert("RGBA")
-    mask=Image.new("L",(pw-16,ph-16),0)
-    ImageDraw.Draw(mask).rounded_rectangle([0,0,pw-17,ph-17],radius=34,fill=255)
-    img.paste(inner,(px+8,py+8),mask)
+def compose(phone_im,step,caption,warn=False,pointer=None,progress=0):
+    img=phone_base().copy()
+    img.paste(render_screen(phone_im),(SX,SY),screen_mask())
+    if pointer is not None: img=draw_pointer(img,pointer,progress)
     d=ImageDraw.Draw(img)
     # steps right
-    x=440; y=54
+    x=TEXT_X; y=54
     d.text((x,y),"iPhone（Safari）への入れ方",font=F(34,True),fill=INK); y+=64
     for i,s in enumerate(STEPS):
         active=(i==step)
@@ -109,14 +259,19 @@ def compose(phone_im,step,caption,warn=False):
 def main():
     if WORK.exists(): shutil.rmtree(WORK)
     out=WORK/"out"; out.mkdir(parents=True)
+    print("geometry: phone",(PX,PY,PHONE_W,PHONE_H),"screen",(SX,SY,SCREEN_W,SCREEN_H),
+          "content",(CONTENT_X,CONTENT_Y,CW,CH))
     n=0
     for i,(vid,s,e,sp,step,cap,blur) in enumerate(SCENES):
-        for fr in extract(vid,s,e,sp,blur,f"s{i}"):
-            compose(fr,step,cap,warn=(i in (5,6))).save(out/f"{n:04d}.png"); n+=1
+        frames=extract(vid,s,e,sp,blur,f"s{i}")
+        for k,fr in enumerate(frames):
+            prog=k/max(1,len(frames)-1)
+            compose(fr,step,cap,warn=(i in (5,6,7)),pointer=POINTERS[i],progress=prog).save(out/f"{n:04d}.png"); n+=1
     # closing: freeze clean 23x badge frame (panel scroll glitch 14-18s unused)
     fr=extract(VID_B7,19.6,19.8,1.0,False,"end")[0]
-    for _ in range(int(1.8*FPS)):
-        compose(fr,5,"同意→右上にバッジ、計測スタート").save(out/f"{n:04d}.png"); n+=1
+    total=int(1.8*FPS)
+    for k in range(total):
+        compose(fr,5,"同意→右上にバッジ、計測スタート",pointer=CLOSE_POINTER,progress=k/max(1,total-1)).save(out/f"{n:04d}.png"); n+=1
     print("frames",n,"dur",round(n/FPS,1))
     pal=WORK/"pal.png"
     subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(FPS),
@@ -125,7 +280,9 @@ def main():
         "-i",str(out/"%04d.png"),"-i",str(pal),
         "-lavfi","paletteuse=dither=bayer:bayer_scale=3",
         str(ROOT/"install-safari.gif")],check=True)
-    print("size MB",round((ROOT/"install-safari.gif").stat().st_size/1e6,2))
+    mb=(ROOT/"install-safari.gif").stat().st_size/1e6
+    print("size MB",round(mb,2))
+    if mb>10: print("WARNING: GIF exceeds 10MB")
 
 if __name__=="__main__":
     main()

@@ -1,135 +1,127 @@
 #!/usr/bin/env python3
-"""iPhone導入GIFを実機画面収録から生成する。
+"""iPhone導入GIFを実機画面収録から生成する（v3: 設計書8章の見た目）。
+
+承認済みの前提（変えない）: 実機の流れ（GitHub→ダウンロード→保存→Userscripts→SafariでGemini→
+許可→同意）、場面の順・因果・元動画の切り出し範囲と出力秒、ポインター速度の統一（平均280px/s±15%、
+ピーク1.2倍以内）、ちらつき除去（静止判定とポインター区間の固定）。
+v3で設計書（20261219_gemini-power-meter_readme-gif-design.md）から適用したもの:
+  - 25fps、待ち時間は40msの倍数。1コマ目は完成したタイトル: iPhoneにバッジが出たGemini画面＋
+    見出し「iPhoneでも、Safariで。」＋手順カード4枚（全部表示）
+  - 共通の柔らかいグラデーション背景、iPhoneの薄い影（14%）
+  - 右の手順カードで現在地を示す（いまの手順は白い強調、終わった手順は緑のチェック、先の手順は薄く）
+  - 字幕は下中央の白ピル（1文20字以内・2秒以上）。旧版の暗い帯の字幕は廃止
+  - 保存名の注意は黄色の箱をやめ、白いカードの注記にした（黄色・信号色を使わない）
+  - タップ: 指の丸（直径30px、白35%＋白い縁）が120msで85%に縮み、直径56pxまで広がる輪が300msで消える
+  - 最後はロゴのアウトロ（2.48秒）→タイトルに戻ってループする
+  - Gemini右上のアカウント画像（個人のプロフィール画像）は灰色の丸で隠す
+  - 寄り（ズーム）は使わない（右の手順カードが常に読めるため。設計の寄り①②は外した）
 
 素材:
 - GitHub→ダウンロード→保存: video/56/...mp4 (44秒)
 - App StoreのUserscripts画面: video/75/...mp4
 - SafariでGemini→Userscripts許可→同意: video/b7/...mp4
-個人情報区間(共有シート連絡先、iCloudファイル一覧、最近使った項目、
-アプリライブラリ、設定の氏名/Wi-Fi名)は使わない。ステータスバーは
-全フレームで切り落とし、代わりにDynamic Islandだけの上端帯を描く
-(時刻・電池は出さない)。このiPhone内のフォルダ一覧はUserscripts以外をぼかす。
+個人情報区間(共有シート連絡先、iCloudファイル一覧、最近使った項目、アプリライブラリ、
+設定の氏名/Wi-Fi名)は使わない。ステータスバーは全フレームで切り落とし、代わりに
+Dynamic Islandだけの上端帯を描く(時刻・電池は出さない)。このiPhone内のフォルダ一覧は
+Userscripts以外をぼかす。
 
-レイアウトは下の「共有ジオメトリ」定数だけで決まる。iPhoneフレーム
-(チタニウム縁+黒ベゼル+側面ボタン)、画面、Dynamic Island、ポインター
-座標はすべてこの定数から計算する。
-
-場面の切り出し:
-- SCENES の各場面は (動画, 元開始秒, 元終了秒, 出力秒, 手順, 字幕, ぼかし)。
-- 元動画の src_start〜src_end を、出力では out_dur 秒に伸縮して使う
-  (ffmpeg: -ss src_start -i video -t out_dur -vf setpts=PTS/((src_end-src_start)/out_dur),fps=FPS)。
-- 同じ動画の場面は時刻が単調に進む(重ならない・逆戻りしない)。起動時に assert で確認する。
-
-ポインター速度の統一:
-- 全移動区間の平均速度を POINTER_SPEED (キャンバスpx/秒) にそろえる。
-  所要時間 = 距離 / POINTER_SPEED。
-- 到着はタップの ARRIVE_LEAD 秒前。移動開始 = 到着 - 所要時間。
-  開始前は開始位置で静止、到着後はタップまで静止。
-- 速度プロファイルは「等速 + 最後の20%で軽く減速」。位置はプロファイルの積分で求める
-  (smoothstepは使わない)。ピーク速度は平均の1.2倍以内。
-- 所要時間が確保できない区間(場面頭から間に合わない、前のタップ+NEXT_GAP秒から間に合わない)は
-  開始位置を対象方向へ寄せて距離を縮め、速度は保ったままにする(その旨をprintする)。
-- 起動時に速度表を出し、全区間が POINTER_SPEED ±15% であることを assert する。
+レイアウトは「共有ジオメトリ」定数だけで決まる。ポインター座標は screen_xy(src_uv(x,y)) の1式だけ。
 """
-import subprocess, shutil, math
+import math
+import shutil
+import subprocess
+import sys
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gif_common as G  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
-WORK = Path.home()/".cache/safari-gif/build"  # /tmpは512MBで溢れるため
+WORK = Path.home() / ".cache/safari-gif3"  # /tmpは512MBで溢れるため
 VID_GH = Path.home()/"workspace/user/media_library/video/56/56e7a3551246bb4cbcffe4ef00a602f2c189cbcb4da17729881e3b7465bcc997.mp4"
 VID_APP = Path.home()/"workspace/user/media_library/video/75/75b91ee6faa7c71b7397bc215c237467c03f1188e76bc3ada47b52d427594a56.mp4"
 VID_B7 = Path.home()/"workspace/user/media_library/video/b7/b77a117e73e8638b6c7e41148ec1eba8ab5736ea8b9d4a52b9a4fcea880b20c7.mp4"
-SHOT = ROOT.parents[2]/"user/files/70DB3B58-6835-4504-A065-62B96D9D847F-photo-1A0ABEEE-54AB-42D2-9C1D-BDBC0DD74608.jpg"
-W,H,STAGE,FPS = 1160,720,640,25
-CS=100//FPS                     # 1フレームの表示時間(1/100秒単位)。25fpsで4
-assert 100%FPS==0, "GIFの表示時間は1/100秒単位。FPSは100の約数(25/20/50)にする"
-DIFF_LEVEL=12                   # 画素差がこれ以下は圧縮ノイズとみなす(0-255)
-DIFF_PIXELS=40                  # 変化画素がこれ以下なら静止扱い(ポインター区間は対象外)
-SOFT_MB,HARD_MB=15,15           # 目標容量 / 上限
-# (palettegen, paletteuse) 品質の高い順。SOFT以下になった最初の設定を採用
-LADDER=[("max_colors=256","dither=bayer:bayer_scale=2:diff_mode=rectangle"),
-        ("max_colors=256","dither=bayer:bayer_scale=3:diff_mode=rectangle"),
-        ("max_colors=224","dither=bayer:bayer_scale=3:diff_mode=rectangle")]
-REG="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
-BOLD="/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
-_fonts={}
-def F(s,b=False):
-    k=(s,b)
-    if k not in _fonts: _fonts[k]=ImageFont.truetype(BOLD if b else REG,s)
-    return _fonts[k]
-BG=(243,246,244); INK=(29,42,32); SUB=(85,102,90); GREEN=(31,110,70)
-GREEN_D=(24,88,56); SOFT=(227,241,230); LINE=(205,220,210); WHITE=(255,255,255)
-BAND=(20,42,30); WARN_BG=(253,243,220); WARN=(146,96,16)
+W, H = 1160, 720
+FPS = G.FPS
+DIFF_LEVEL = 12                 # 画素差がこれ以下は圧縮ノイズとみなす(0-255)
+DIFF_PIXELS = 40                # 変化画素がこれ以下なら静止扱い(ポインター区間は対象外)
 
 # ---------------- 共有ジオメトリ ----------------
 # 元動画 720x1560 から切り出す範囲(ステータスバー+下部ツールバーを除く)
-CROP=(0,100,720,1430)                      # 720x1330
-CROP_W,CROP_H=CROP[2]-CROP[0],CROP[3]-CROP[1]
-CW=300                                     # 画面内容の幅
-CH=round(CW*CROP_H/CROP_W)                 # 554 (比率を維持し歪ませない)
-STRIP=36                                   # Dynamic Island用の上端帯
-SCREEN_W,SCREEN_H=CW,STRIP+CH              # 300x590
-RIM,BEZEL=3,8                              # チタニウム縁, 黒ベゼル
-FRAME=RIM+BEZEL
-PHONE_W,PHONE_H=SCREEN_W+2*FRAME,SCREEN_H+2*FRAME   # 322x612
-PX=60; PY=(STAGE-PHONE_H)//2               # 本体左上
-SX,SY=PX+FRAME,PY+FRAME                    # 画面左上
-CONTENT_X,CONTENT_Y=SX,SY+STRIP            # 収録内容の左上
-SCREEN_R=40; PHONE_R=SCREEN_R+FRAME        # 角丸(同心)
-ISL_W,ISL_H,ISL_TOP=96,26,7                # Dynamic Island(画面座標)
-TEXT_X=440                                 # 右の手順テキスト開始位置
-assert PY>=8 and PY+PHONE_H<=STAGE-8, "phone must fit the stage"
-assert PX+PHONE_W+4<TEXT_X-16, "phone must not touch the step list"
+CROP = (0, 100, 720, 1430)                 # 720x1330
+CROP_W, CROP_H = CROP[2] - CROP[0], CROP[3] - CROP[1]
+STRIP = 36                                 # Dynamic Island用の上端帯
+RIM, BEZEL = 3, 8
+FRAME = RIM + BEZEL
+PY = 26                                    # 本体の上端
+PHONE_BOTTOM = H - G.CAP_BOTTOM - G.CAP_H - 16      # 字幕との間は16px
+PHONE_H = PHONE_BOTTOM - PY
+CH = PHONE_H - 2 * FRAME - STRIP
+CW = round(CH * CROP_W / CROP_H)           # 比率を維持し歪ませない
+SCREEN_W, SCREEN_H = CW, STRIP + CH
+PHONE_W = SCREEN_W + 2 * FRAME
+PX = 96                                    # 本体の左（設計8章: 左から96px）
+SX, SY = PX + FRAME, PY + FRAME            # 画面左上
+CONTENT_X, CONTENT_Y = SX, SY + STRIP      # 収録内容の左上
+SCREEN_R = 40
+PHONE_R = SCREEN_R + FRAME
+ISL_W, ISL_H, ISL_TOP = 96, 26, 7
+COL_X = PX + PHONE_W + 56                  # 右の列（見出し・手順カード）
+COL_R = W - 56
+assert COL_R - COL_X >= 560
 
-TI_DARK=(98,97,93); TI_LIGHT=(184,182,176); TI_MID=(136,134,129)
-BEZEL_C=(10,10,12)
-# Dynamic Island の見え方(暗い上端帯でも島と分かるように縁とハイライトを付ける)
-ISL_RIM=(92,95,104)       # 外周の薄い縁取り
-ISL_HL=(58,60,68)         # 上辺の細いハイライト
-CAM_RING=(44,48,62); CAM_LENS=(18,24,46); CAM_GLINT=(150,170,215)
+TI_DARK = (98, 97, 93); TI_LIGHT = (184, 182, 176); TI_MID = (136, 134, 129)
+BEZEL_C = (10, 10, 12)
+ISL_RIM = (92, 95, 104); ISL_HL = (58, 60, 68)
+CAM_RING = (44, 48, 62); CAM_LENS = (18, 24, 46); CAM_GLINT = (150, 170, 215)
 
-def screen_xy(u,v):
+
+def screen_xy(u, v):
     """収録内容上の正規化座標(u,v)をキャンバス座標へ。ポインター共通。"""
-    return CONTENT_X+u*CW, CONTENT_Y+v*CH
+    return CONTENT_X + u * CW, CONTENT_Y + v * CH
 
-def src_uv(x,y):
-    """元動画(720x1560)のピクセル座標 -> 収録内容の正規化座標(u,v)。
-    u = (x-CROP[0])/CROP_W = x/720
-    v = (y-CROP[1])/CROP_H = (y-100)/1330
-    キャンバス上は screen_xy(u,v) = (CONTENT_X+u*CW, CONTENT_Y+v*CH)。"""
-    return (x-CROP[0])/CROP_W, (y-CROP[1])/CROP_H
 
-STEPS=[
- "1. Userscriptsアプリを入れる",
- "2. GitHubで userscript フォルダを開く",
- "3. gemini-meter.user.js を Download",
- "4. 「ファイルに保存」→ このiPhone内",
- "5. Userscriptsフォルダへ保存",
- "6. Safariで常に許可→同意→バッジ表示",
+def src_uv(x, y):
+    """元動画(720x1560)のピクセル座標 -> 収録内容の正規化座標(u,v)。"""
+    return (x - CROP[0]) / CROP_W, (y - CROP[1]) / CROP_H
+
+
+# 手順カード（右の列）と字幕。カード: 場面 -> 手順番号（0始まり）
+CARDS = ["Userscriptsを入れる", "GitHubからダウンロード", "Userscriptsフォルダに保存", "Safariで許可して同意"]
+# (video, src_start, src_end, out_dur, card, files_list)  files_list: 「このiPhone内」一覧の場面（ぼかしは conceal_files_list）  ※元動画の範囲と出力秒は承認版のまま
+SCENES = [
+    (VID_APP, 0.2, 1.9, 1.7, 0, False),       # 0 App Store
+    (VID_GH, 3.4, 5.4, 1.8, 1, False),        # 1 userscript フォルダ
+    (VID_GH, 5.4, 8.8, 2.4, 1, False),        # 2 gemini-meter.user.js
+    (VID_GH, 8.8, 13.2, 3.9, 1, False),       # 3 … → Download → ダウンロード
+    (VID_GH, 16.9, 18.9, 1.8, 2, False),      # 4 共有 →「ファイルに保存」
+    (VID_GH, 36.2, 37.6, 1.6, 2, True),       # 5 このiPhone内 → Userscripts
+    (VID_GH, 37.6, 40.2, 2.0, 2, False),      # 6 「保存」
+    (VID_GH, 40.2, 42.2, 1.6, 2, False),      # 7 保存名 .js
+    (VID_B7, 2.2, 4.7, 2.4, 3, False),        # 8 SafariでGemini→メニュー→Userscripts
+    (VID_B7, 4.7, 6.4, 1.8, 3, False),        # 9 常に許可
+    (VID_B7, 6.4, 8.8, 3.3, 3, False),        # 10 このウェブサイトで常に許可→バッジ
+    (VID_B7, 11.4, 13.4, 2.2, 3, False),      # 11 同意
 ]
-# (video, src_start, src_end, out_dur, step_index, caption, blur_folders)
-# 元動画 src_start〜src_end を出力 out_dur 秒に伸縮する。
-# 同一動画の場面は元時刻が単調増加(前の場面の src_end <= 次の src_start)。check_scenes() で assert。
-SCENES=[
- (VID_APP,0.2,1.9,1.7,0,"App Storeで「Userscripts」を入れる",False),          # 0
- (VID_GH,3.4,5.4,1.8,1,"GitHubで userscript フォルダを開く",False),            # 1
- (VID_GH,5.4,8.8,2.4,2,"gemini-meter.user.js を開く",False),                   # 2
- (VID_GH,8.8,13.2,3.9,2,"メニューから Download → ダウンロード",False),         # 3
- (VID_GH,16.9,18.9,1.8,3,"ダウンロード完了。共有から「ファイルに保存」",False), # 4
- (VID_GH,36.2,37.6,1.6,4,"このiPhone内 → Userscriptsフォルダ",True),           # 5
- (VID_GH,37.6,40.2,2.0,4,"Userscriptsフォルダを開いて「保存」",False),         # 6
- (VID_GH,40.2,42.2,1.6,4,"保存名は gemini-meter.user.js（.js必須）",False),    # 7
- (VID_B7,2.2,4.7,2.4,5,"SafariでGemini→メニュー→Userscripts",False),          # 8
- (VID_B7,4.7,6.4,1.8,5,"「常に許可」を選ぶ",False),                           # 9
- (VID_B7,6.4,8.8,3.3,5,"「このウェブサイトで常に許可」→バッジ表示",False),     # 10
- (VID_B7,11.4,13.4,2.2,5,"同意すると計測スタート（Neon高・約23倍）",False),    # 11
+NOTE_SCENES = (5, 6, 7)
+CLOSE_VIDEO, CLOSE_SRC, CLOSE_DUR = VID_B7, 19.6, 1.0      # 締め: 同意後のバッジ画面
+T_TITLE = 2.6                               # タイトル（完成状態で静止）
+OUTRO = 62                                  # 2.48秒
+# 字幕: (最初の場面, 最後の場面, 文)。最初の字幕だけタイトルの最後0.3秒から出す（2秒以上にするため）
+CAPTION_GROUPS = [
+    (0, 0, "Userscriptsアプリを入れる"),
+    (1, 2, "GitHubでスクリプトを開く"),
+    (3, 3, "メニューからダウンロード"),
+    (4, 5, "「ファイルに保存」→このiPhone内"),
+    (6, 7, "Userscriptsフォルダに保存"),
+    (8, 9, "Safariで「常に許可」を選ぶ"),
+    (10, 10, "許可するとバッジが出る"),
+    (11, 12, "同意すると計測スタート"),          # 12 = 締め
 ]
-WARN_SCENES=(5,6,7)
-# ぼかしを元時刻のこの秒以降は無効にする(タップ後にフォルダ内へ遷移したフレームは鮮明に)
-BLUR_SRC_END={5:37.45}
-# 締め: 同意後のきれいなバッジ画面を静止表示
-CLOSE_VIDEO,CLOSE_SRC,CLOSE_DUR=VID_B7,19.6,1.8
+CAPTION_LEAD = 0.3
 
 def scene_factor(i):
     """場面 i の速度倍率 = 元動画の長さ / 出力の長さ。"""
@@ -152,48 +144,52 @@ def check_scenes():
         last[vid]=(i,e0)
     if CLOSE_VIDEO in last:
         assert CLOSE_SRC>=last[CLOSE_VIDEO][1]-1e-9, "締めの静止フレームが逆戻りしている"
-    for i in BLUR_SRC_END:
-        assert SCENES[i][6], f"場面{i}: BLUR_SRC_END はぼかし場面にだけ指定する"
+    for i, sc in enumerate(SCENES):
+        if sc[5]:
+            assert sc[0] == VID_GH and FILES_SRC[0] <= sc[1] and sc[2] <= FILES_SRC[1], \
+                f"場面{i}: ファイル一覧のぼかし範囲 FILES_SRC に入っていない"
 
-# タップ地点: 元動画(720x1560)の実測ピクセル座標(変更しない)
-CLOUD=src_uv(310,410)          # App Store クラウドDLアイコン
-FOLDER=src_uv(167,1186)        # GitHub userscript フォルダ行
-FILE=src_uv(200,930)           # gemini-meter.user.js 行
-DOTS=src_uv(690,458)           # 「...」メニュー
-DOWNLOAD=src_uv(272,316)       # メニュー内 Download
-DIALOG=src_uv(556,886)         # ダウンロード確認「ダウンロード」
-DLROW=src_uv(282,282)          # ダウンロード一覧の行
-US_FOLDER=src_uv(128,476)      # このiPhone内 Userscriptsフォルダ
-SAVE=src_uv(632,178)           # 「保存」
-TITLE=src_uv(336,148)          # ファイル名タイトル
-MENU_US=src_uv(216,814)        # Safariメニュー内 Userscripts
-ALWAYS=src_uv(360,981)         # 「常に許可...」
-SITE=src_uv(360,896)           # 「このウェブサイトで常に許可」
-BADGE=src_uv(525,450)          # 右上バッジ
-AGREE=src_uv(304,988)          # 同意ボタン
-TARGETS=dict(CLOUD=CLOUD,FOLDER=FOLDER,FILE=FILE,DOTS=DOTS,DOWNLOAD=DOWNLOAD,DIALOG=DIALOG,
-             DLROW=DLROW,US_FOLDER=US_FOLDER,SAVE=SAVE,TITLE=TITLE,MENU_US=MENU_US,
-             ALWAYS=ALWAYS,SITE=SITE,BADGE=BADGE,AGREE=AGREE)
+# タップ地点: 元動画(720x1560)の実測ピクセル座標(承認版のまま変更しない)
+CLOUD = src_uv(310, 410)          # App Store クラウドDLアイコン
+FOLDER = src_uv(167, 1186)        # GitHub userscript フォルダ行
+FILE = src_uv(200, 930)           # gemini-meter.user.js 行
+DOTS = src_uv(690, 458)           # 「...」メニュー
+DOWNLOAD = src_uv(272, 316)       # メニュー内 Download
+DIALOG = src_uv(556, 886)         # ダウンロード確認「ダウンロード」
+DLROW = src_uv(282, 282)          # ダウンロード一覧の行
+US_FOLDER = src_uv(128, 476)      # このiPhone内 Userscriptsフォルダ
+SAVE = src_uv(632, 178)           # 「保存」
+TITLE = src_uv(336, 148)          # ファイル名タイトル
+MENU_US = src_uv(216, 814)        # Safariメニュー内 Userscripts
+ALWAYS = src_uv(360, 981)         # 「常に許可...」
+SITE = src_uv(360, 896)           # 「このウェブサイトで常に許可」
+BADGE = src_uv(525, 450)          # 右上バッジ
+AGREE = src_uv(304, 988)          # 同意ボタン
+TARGETS = dict(CLOUD=CLOUD, FOLDER=FOLDER, FILE=FILE, DOTS=DOTS, DOWNLOAD=DOWNLOAD, DIALOG=DIALOG,
+               DLROW=DLROW, US_FOLDER=US_FOLDER, SAVE=SAVE, TITLE=TITLE, MENU_US=MENU_US,
+               ALWAYS=ALWAYS, SITE=SITE, BADGE=BADGE, AGREE=AGREE)
+TARGET_SRC = dict(CLOUD=(310, 410), FOLDER=(167, 1186), FILE=(200, 930), DOTS=(690, 458), DOWNLOAD=(272, 316),
+                  DIALOG=(556, 886), DLROW=(282, 282), US_FOLDER=(128, 476), SAVE=(632, 178), TITLE=(336, 148),
+                  MENU_US=(216, 814), ALWAYS=(360, 981), SITE=(360, 896), BADGE=(525, 450), AGREE=(304, 988))
 
-# 各場面のポインター: (開始位置uv, [(対象名, タップの元動画時刻秒), ...])
-# タップ時刻は元動画の実測値。src_to_out() で場面内の出力秒に換算し、軌跡は秒単位で組み立てる。
-POINTERS=[
- ((.50,.45),[("CLOUD",1.39)]),                                      # 0 クラウドDL(従来の出力1.19s相当, 倍率1.0)
- ((.30,.30),[("FOLDER",4.39)]),                                     # 1 userscript フォルダ行
- ((.18,.74),[("FILE",7.09)]),                                       # 2 gemini-meter.user.js 行
- ((.88,.30),[("DOTS",9.55),("DOWNLOAD",10.70),("DIALOG",12.55)]),   # 3 「...」→Download→ダウンロード
- ((.70,.45),[("DLROW",18.22)]),                                     # 4 ダウンロード一覧の行
- ((.35,.20),[("US_FOLDER",37.2)]),                                  # 5 Userscriptsフォルダ
- ((.30,.30),[("SAVE",39.7)]),                                       # 6 「保存」
- ((.80,.12),[("TITLE",41.2)]),                                      # 7 ファイル名タイトル
- ((.60,.15),[("MENU_US",4.49)]),                                    # 8 メニュー内 Userscripts
- (MENU_US,[("ALWAYS",5.86)]),                                       # 9 「常に許可...」
- (ALWAYS,[("SITE",7.94),("BADGE",8.65)]),                           # 10 このウェブサイトで常に許可→バッジ
- (BADGE,[("AGREE",12.74)]),                                         # 11 同意(チェックは押さない)
+# 各場面のポインター: (開始位置uv, [(対象名, タップの元動画時刻秒), ...])（承認版のまま）
+POINTERS = [
+    ((.50, .45), [("CLOUD", 1.39)]),
+    ((.30, .30), [("FOLDER", 4.39)]),
+    ((.18, .74), [("FILE", 7.09)]),
+    ((.88, .30), [("DOTS", 9.55), ("DOWNLOAD", 10.70), ("DIALOG", 12.55)]),
+    ((.70, .45), [("DLROW", 18.22)]),
+    ((.35, .20), [("US_FOLDER", 37.2)]),
+    ((.30, .30), [("SAVE", 39.7)]),
+    ((.80, .12), [("TITLE", 41.2)]),
+    ((.60, .15), [("MENU_US", 4.49)]),
+    (MENU_US, [("ALWAYS", 5.86)]),
+    (ALWAYS, [("SITE", 7.94), ("BADGE", 8.65)]),
+    (BADGE, [("AGREE", 12.74)]),
 ]
-# 締め: (開始位置uv, [(対象名, 出力秒), ...]) こちらは静止画なので出力秒で直接指定
-CLOSE_POINTER=(AGREE,[("BADGE",1.05),("BADGE",1.55)])
-assert len(POINTERS)==len(SCENES)
+# 締め: 静止画なので出力秒で直接指定（1.0秒に詰めたので、バッジへの移動とタップ1回）
+CLOSE_POINTER = (AGREE, [("BADGE", 0.62)])
+assert len(POINTERS) == len(SCENES)
 
 # ---------------- ポインター速度統一 ----------------
 POINTER_SPEED=280.0     # 目標平均速度(キャンバスpx/秒)
@@ -203,7 +199,7 @@ NEXT_GAP=0.10           # 前のタップからこの秒数以降に次の移動
 MIN_MOVE_PX=1.0         # これ未満の移動は移動なし(その場でタップ)扱い
 EASE_TAIL=0.20          # 最後のこの割合の時間で減速
 EASE_END_RATIO=0.40     # 減速後の終端速度 / 等速部の速度
-RIPPLE_SEC=0.16         # 波紋の長さ(秒)
+RIPPLE_SEC=0.30         # タップの輪の長さ(秒)（設計 3.7: 300ms）
 TAP_OUTPUT_TIMES=[]     # main() が (場面, タップ番号, 出力秒, 対象名) を詰める
 
 def _ease_peak():
@@ -252,8 +248,9 @@ def build_track(label,out_dur,start_uv,taps):
                 d,dur,t0=nd,avail,earliest
             moves.append(dict(j=j,name=name,t0=t0,t1=arrive,a=a,b=tgt,dist=d))
             if j==0: init=a
-        assert tt+RIPPLE_SEC<=out_dur, (f"場面{label} タップ{j}({name}): 波紋が場面末で切れる "
-                                        f"({tt:.2f}+{RIPPLE_SEC}>{out_dur})")
+        # 輪(300ms)の少なくとも前半0.16秒(承認版の波紋の長さ)は場面内で見えること
+        assert tt+0.16<=out_dur, (f"場面{label} タップ{j}({name}): 波紋が場面末で切れる "
+                                  f"({tt:.2f}+0.16>{out_dur})")
         tap_list.append(dict(j=j,name=name,t=tt,xy=tgt))
         pos=tgt; prev_tap=tt
     return dict(label=label,out_dur=out_dur,init=init,moves=moves,taps=tap_list)
@@ -308,89 +305,91 @@ def pointer_at(tr,t):
             ripple=dt/RIPPLE_SEC; rx,ry=tp["xy"]
     return x,y,ripple,rx,ry
 
-def draw_pointer(img,tr,t):
-    """ポインターは毎フレーム新しいレイヤーに1つだけ描く(残像なし)。"""
-    cx,cy,ripple,rx,ry=pointer_at(tr,t)
-    ov=Image.new("RGBA",(W,H),(0,0,0,0)); d=ImageDraw.Draw(ov)
-    if ripple is not None:
-        r=14+28*ripple; a=int(200*(1-ripple))
-        d.ellipse([rx-r,ry-r,rx+r,ry+r],outline=(46,160,90,a),width=4)
-    r=12 if ripple is None else 10
-    d.ellipse([cx-r,cy-r,cx+r,cy+r],fill=(46,160,90,110),outline=(255,255,255,235),width=3)
-    d.ellipse([cx-3,cy-3,cx+3,cy+3],fill=(255,255,255,255))
-    return Image.alpha_composite(img.convert("RGBA"),ov).convert("RGB")
+
+def draw_pointer(img, tr, t, k=1.0):
+    """ポインターは毎フレーム1つだけ描く(残像なし)。見た目は共通部品（設計 3.7 のタップ）。"""
+    x, y = track_xy(tr, t)
+    since, txy = None, None
+    for tp in tr["taps"]:
+        if 0 <= t - tp["t"] < 1.0:
+            since, txy = t - tp["t"], tp["xy"]
+    G.draw_touch(img, x, y, since, k, txy)
+
 
 # ---------------- iPhoneフレーム(静的部分は1回だけ生成) ----------------
-_cache={}
+_cache = {}
 
-def phone_base():
-    """背景+影+側面ボタン+チタニウム縁+黒ベゼルを描いた土台画像。"""
-    if "base" in _cache: return _cache["base"]
-    base=Image.new("RGBA",(W,H),BG+(255,))
-    # 影
-    sh=Image.new("RGBA",(W,H),(0,0,0,0))
-    ImageDraw.Draw(sh).rounded_rectangle([PX+2,PY+8,PX+PHONE_W-2,PY+PHONE_H+4],
-        radius=PHONE_R,fill=(20,40,28,70))
-    base=Image.alpha_composite(base,sh.filter(ImageFilter.GaussianBlur(10)))
-    d=ImageDraw.Draw(base)
-    # 側面ボタン(本体の下に描き、縁から3pxだけ出す)
-    def btn(x0,x1,y0,y1):
-        d.rounded_rectangle([x0,y0,x1,y1],radius=2,fill=TI_MID,outline=TI_DARK)
-    L0,L1=PX-3,PX+4
-    btn(L0,L1,PY+104,PY+130)   # アクションボタン
-    btn(L0,L1,PY+156,PY+202)   # 音量+
-    btn(L0,L1,PY+214,PY+260)   # 音量-
-    R0,R1=PX+PHONE_W-4,PX+PHONE_W+3
-    btn(R0,R1,PY+172,PY+252)   # サイドボタン(電源)
-    # 本体: チタニウム縁(暗→明ハイライト→中間)→黒ベゼル
-    x0,y0,x1,y1=PX,PY,PX+PHONE_W-1,PY+PHONE_H-1
-    d.rounded_rectangle([x0,y0,x1,y1],radius=PHONE_R,fill=TI_DARK)
-    d.rounded_rectangle([x0+1,y0+1,x1-1,y1-1],radius=PHONE_R-1,fill=TI_LIGHT)
-    d.rounded_rectangle([x0+2,y0+2,x1-2,y1-2],radius=PHONE_R-2,fill=TI_MID)
-    d.rounded_rectangle([x0+RIM,y0+RIM,x1-RIM,y1-RIM],radius=PHONE_R-RIM,fill=BEZEL_C)
-    _cache["base"]=base.convert("RGB")
-    return _cache["base"]
+
+def phone_body():
+    """影+側面ボタン+チタニウム縁+黒ベゼル（RGBA、キャンバスと同じ大きさ）。"""
+    if "body" in _cache:
+        return _cache["body"]
+    lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    G.draw_shadow(lay, (PX, PY, PX + PHONE_W, PY + PHONE_H), PHONE_R, 1.0, blur=16, dy=10)
+    d = ImageDraw.Draw(lay)
+
+    def btn(x0, x1, y0, y1):
+        d.rounded_rectangle([x0, y0, x1, y1], radius=2, fill=TI_MID + (255,), outline=TI_DARK + (255,))
+    L0, L1 = PX - 3, PX + 4
+    btn(L0, L1, PY + 104, PY + 130)
+    btn(L0, L1, PY + 156, PY + 202)
+    btn(L0, L1, PY + 214, PY + 260)
+    R0, R1 = PX + PHONE_W - 4, PX + PHONE_W + 3
+    btn(R0, R1, PY + 172, PY + 252)
+    x0, y0, x1, y1 = PX, PY, PX + PHONE_W - 1, PY + PHONE_H - 1
+    d.rounded_rectangle([x0, y0, x1, y1], radius=PHONE_R, fill=TI_DARK + (255,))
+    d.rounded_rectangle([x0 + 1, y0 + 1, x1 - 1, y1 - 1], radius=PHONE_R - 1, fill=TI_LIGHT + (255,))
+    d.rounded_rectangle([x0 + 2, y0 + 2, x1 - 2, y1 - 2], radius=PHONE_R - 2, fill=TI_MID + (255,))
+    d.rounded_rectangle([x0 + RIM, y0 + RIM, x1 - RIM, y1 - RIM], radius=PHONE_R - RIM, fill=BEZEL_C + (255,))
+    _cache["body"] = lay
+    return lay
+
 
 def screen_mask():
     if "mask" not in _cache:
-        m=Image.new("L",(SCREEN_W,SCREEN_H),0)
-        ImageDraw.Draw(m).rounded_rectangle([0,0,SCREEN_W-1,SCREEN_H-1],radius=SCREEN_R,fill=255)
-        _cache["mask"]=m
+        m = Image.new("L", (SCREEN_W, SCREEN_H), 0)
+        ImageDraw.Draw(m).rounded_rectangle([0, 0, SCREEN_W - 1, SCREEN_H - 1], radius=SCREEN_R, fill=255)
+        _cache["mask"] = m
     return _cache["mask"]
 
+
 def island_layer():
-    """Dynamic Island(縁取り+上辺ハイライト+カメラ)を4倍で描いて縮小した RGBA。"""
-    if "island" in _cache: return _cache["island"]
-    S=4; pad=2
-    w,h=(ISL_W+2*pad)*S,(ISL_H+2*pad)*S
-    lay=Image.new("RGBA",(w,h),(0,0,0,0)); d=ImageDraw.Draw(lay)
-    # 外周の薄い縁取り(1.5px相当)
-    o=int(0.5*S)
-    d.rounded_rectangle([o,o,w-1-o,h-1-o],radius=(ISL_H//2+pad)*S-o,fill=ISL_RIM+(255,))
-    # 本体の黒ピル
-    x0,y0=pad*S,pad*S; x1,y1=w-1-pad*S,h-1-pad*S
-    d.rounded_rectangle([x0,y0,x1,y1],radius=ISL_H//2*S,fill=(0,0,0,255))
-    # 上辺の細いハイライト(左右の丸みの内側だけ)
-    r=ISL_H//2*S
-    d.line([(x0+r,y0+S),(x1-r,y0+S)],fill=ISL_HL+(255,),width=S)
-    # カメラ(右寄り): リング→レンズ→光の点
-    cx,cy=x1-14*S,(y0+y1)/2
-    d.ellipse([cx-6*S,cy-6*S,cx+6*S,cy+6*S],fill=CAM_RING+(255,))
-    d.ellipse([cx-4*S,cy-4*S,cx+4*S,cy+4*S],fill=CAM_LENS+(255,))
-    d.ellipse([cx-2.6*S,cy-2.6*S,cx-0.6*S,cy-0.6*S],fill=CAM_GLINT+(255,))
-    lay=lay.resize((ISL_W+2*pad,ISL_H+2*pad),Image.LANCZOS)
-    _cache["island"]=(lay,pad)
+    if "island" in _cache:
+        return _cache["island"]
+    S = 4; pad = 2
+    w, h = (ISL_W + 2 * pad) * S, (ISL_H + 2 * pad) * S
+    lay = Image.new("RGBA", (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(lay)
+    o = int(0.5 * S)
+    d.rounded_rectangle([o, o, w - 1 - o, h - 1 - o], radius=(ISL_H // 2 + pad) * S - o, fill=ISL_RIM + (255,))
+    x0, y0 = pad * S, pad * S; x1, y1 = w - 1 - pad * S, h - 1 - pad * S
+    d.rounded_rectangle([x0, y0, x1, y1], radius=ISL_H // 2 * S, fill=(0, 0, 0, 255))
+    r = ISL_H // 2 * S
+    d.line([(x0 + r, y0 + S), (x1 - r, y0 + S)], fill=ISL_HL + (255,), width=S)
+    cx, cy = x1 - 14 * S, (y0 + y1) / 2
+    d.ellipse([cx - 6 * S, cy - 6 * S, cx + 6 * S, cy + 6 * S], fill=CAM_RING + (255,))
+    d.ellipse([cx - 4 * S, cy - 4 * S, cx + 4 * S, cy + 4 * S], fill=CAM_LENS + (255,))
+    d.ellipse([cx - 2.6 * S, cy - 2.6 * S, cx - 0.6 * S, cy - 0.6 * S], fill=CAM_GLINT + (255,))
+    lay = lay.resize((ISL_W + 2 * pad, ISL_H + 2 * pad), Image.LANCZOS)
+    _cache["island"] = (lay, pad)
     return _cache["island"]
+
 
 def render_screen(phone_im):
     """上端帯(内容最上部の色)+Dynamic Island+収録内容。時刻・電池は描かない。"""
-    top=phone_im.crop((0,0,phone_im.width,8)).resize((1,1),Image.BOX).getpixel((0,0))
-    scr=Image.new("RGB",(SCREEN_W,SCREEN_H),top)
-    scr.paste(phone_im.resize((CW,CH),Image.LANCZOS),(0,STRIP))
-    lay,pad=island_layer()
-    ix=(SCREEN_W-ISL_W)//2
-    scr.paste(lay,(ix-pad,ISL_TOP-pad),lay)
+    top = phone_im.crop((0, 0, phone_im.width, 8)).resize((1, 1), Image.BOX).getpixel((0, 0))
+    scr = Image.new("RGB", (SCREEN_W, SCREEN_H), top)
+    scr.paste(phone_im.resize((CW, CH), Image.LANCZOS), (0, STRIP))
+    lay, pad = island_layer()
+    ix = (SCREEN_W - ISL_W) // 2
+    scr.paste(lay, (ix - pad, ISL_TOP - pad), lay)
     return scr
+
+
+def phone_layer(phone_im):
+    lay = phone_body().copy()
+    lay.paste(render_screen(phone_im), (SX, SY), screen_mask())
+    return lay
+
 
 # ---------------- 素材処理 ----------------
 def blur_region(im,box,block=22):
@@ -398,7 +397,7 @@ def blur_region(im,box,block=22):
     small=reg.resize((max(1,(x1-x0)//block),max(1,(y1-y0)//block)),Image.BILINEAR)
     im.paste(small.resize((x1-x0,y1-y0),Image.BILINEAR).filter(ImageFilter.GaussianBlur(8)),(x0,y0))
 
-def extract(video,src_start,src_end,out_dur,blur,tag,blur_src_end=None):
+def extract(video,src_start,src_end,out_dur,blur,tag):
     """元動画 src_start〜src_end を出力 out_dur 秒に伸縮して FPS で取り出す。
     -t は出力側の長さ。setpts の倍率 (src_end-src_start)/out_dur により、
     出力 out_dur 秒がちょうど元動画 src_start〜src_end に対応する。"""
@@ -410,12 +409,13 @@ def extract(video,src_start,src_end,out_dur,blur,tag,blur_src_end=None):
     frames=[]
     for k,p in enumerate(sorted(d.glob("*.jpg"))):
         im=Image.open(p).convert("RGB")  # 720x1560
+        conceal_avatar(im)
+        if video==VID_GH: conceal_github(im)
         src_t=src_start+(k/FPS)*factor   # このフレームの元動画時刻
-        if blur and (blur_src_end is None or src_t<blur_src_end):
-            # フォルダ一覧: Userscriptsのマス(x<240,y285-600: アイコン+ラベル+項目数)だけ鮮明に残す
-            blur_region(im,(0,190,720,285))     # 上段見出し・パス
-            blur_region(im,(240,285,720,1420))  # 右側の他フォルダ
-            blur_region(im,(0,600,240,1420))    # 左列の下段フォルダ(ラベル y547-575 より下から)
+        if video==VID_GH and FILES_SRC[0]<=src_t<=FILES_SRC[1]:
+            # 「このiPhone内」一覧（スクロール中・Userscriptsへの切替中を含む）:
+            # Userscriptsのマスだけ残し、他のファイル名・フォルダ名はすべてぼかす
+            conceal_files_list(im)
         frames.append(im.crop(CROP))  # ステータスバー+Safariツールバー切り落とし
     exp=round(out_dur*FPS)
     if abs(len(frames)-exp)>1:
@@ -423,145 +423,359 @@ def extract(video,src_start,src_end,out_dur,blur,tag,blur_src_end=None):
     if not frames: raise SystemExit(f"ERROR: {tag}: フレームが取れない")
     return frames
 
-def compose(phone_im,step,caption,warn=False,track=None,t=0.0):
-    img=phone_base().copy()
-    img.paste(render_screen(phone_im),(SX,SY),screen_mask())
-    if track is not None: img=draw_pointer(img,track,t)
-    d=ImageDraw.Draw(img)
-    # steps right
-    x=TEXT_X; y=54
-    d.text((x,y),"iPhone（Safari）への入れ方",font=F(34,True),fill=INK); y+=64
-    for i,s in enumerate(STEPS):
-        active=(i==step)
-        if active:
-            d.rounded_rectangle([x-16,y-8,1120,y+52],radius=14,fill=SOFT)
-        d.text((x,y),s,font=F(27,active),fill=GREEN_D if active else SUB)
-        y+=62
-    if warn:
-        y+=14
-        d.rounded_rectangle([x-16,y,1120,y+104],radius=14,fill=WARN_BG)
-        d.text((x,y+14),"注意: 保存名が「gemini-meter.user」",font=F(25,True),fill=WARN)
-        d.text((x,y+56),"になったら .js を付けて直す",font=F(25,True),fill=WARN)
-    # caption band
-    d.rectangle([0,STAGE,W,H],fill=BAND)
-    d.ellipse([36,STAGE+30,48,STAGE+42],fill=(124,203,147))
-    d.text((64,STAGE+40),caption,font=F(27,True),fill=WHITE,anchor="lm")
-    d.text((W-36,STAGE+40),"Safariへの入れ方",font=F(19),fill=(170,200,180),anchor="rm")
+
+# GitHub画面のアカウント名（リポジトリ所有者の行・コミットの作者）とアカウントのアイコンをぼかす。
+# アイコン（紫の模様）を色で見つけ、そこから実測した位置関係で名前の範囲を決める。
+# 右上の大きいアイコンの上端y -> その画面のコミット行のアイコン上端y（暗く被さって見つからない時に使う）
+GH_COMMIT_BY_TOP = {223: 584, 253: 656}
+GH_HITS = [0]
+
+
+def _purple_blobs(im):
+    from scipy import ndimage
+    a = np.asarray(im).astype(int)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    m = (b > 1.35 * r + 8) & (b > 1.7 * g + 8) & (r > g + 3) & (b > 35)
+    lab, n = ndimage.label(ndimage.binary_closing(m, iterations=3))
+    out = []
+    for i, sl in enumerate(ndimage.find_objects(lab)):
+        h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        if (lab[sl] == i + 1).sum() > 40 and 18 <= h <= 60 and 6 <= w <= 60:
+            out.append((sl[1].start, sl[0].start, w, h))
+    return out
+
+
+def conceal_github(im):
+    boxes = []
+    small = [bb for bb in _purple_blobs(im) if bb[3] < 40]
+    big = [bb for bb in _purple_blobs(im) if bb[3] >= 40 and bb[0] > 600]
+    for x, y, w, h in small:                       # コミット行: アイコン＋「hann451」
+        boxes.append((max(0, x - 6), y - 6, x + 200, y + h + 6))
+    for x, y, w, h in big:                         # 右上のアイコン＋上の行の所有者名
+        boxes.append((630, y - 8, 700, y + 58))
+        boxes.append((96, y - 12, 232, y + 22))
+        if not small:
+            key = min(GH_COMMIT_BY_TOP, key=lambda k: abs(k - y))
+            if abs(key - y) <= 6:
+                cy = GH_COMMIT_BY_TOP[key]
+                boxes.append((16, cy - 6, 222, cy + 36))
+    for bx in boxes:
+        blur_region(im, bx, block=10)
+    if boxes:
+        GH_HITS[0] += 1
+
+
+# 「このiPhone内」一覧のぼかし。一覧はスクロールし、Userscriptsへ横に切り替わるので、
+# 位置を決め打ちにせず、Userscriptsフォルダのアイコンを画像照合で探してそのマスだけ残す。
+FILES_SRC = (36.0, 38.6)          # 元動画でこの一覧が映る時間帯（余裕を持たせた範囲）
+US_ICON_SRC = ("s5", 30, (56, 416, 200, 536))   # 照合用: 場面5の30枚目でのUserscriptsアイコン（実測位置, 4の倍数に揃える）
+US_SSD_MAX = 60    # スクロールが止まった時だけ一致とみなす（スクロール中は一覧ごとぼかし、ちらつきを防ぐ）
+US_TILE = (-22, -12, 165, 222)    # アイコン左上からのマスの範囲（アイコン＋名前＋項目数）
+FILES_HITS = [0, 0]               # [一覧としてぼかした枚数, うちUserscriptsを残せた枚数]
+_US_TMPL = []
+
+
+def _gray4(im):
+    return np.asarray(im.convert("L").resize((im.width // 4, im.height // 4), Image.BOX), dtype=np.float64)
+
+
+def _us_template():
+    if not _US_TMPL:
+        tag, k, box = US_ICON_SRC
+        icon = Image.open(WORK / tag / f"{k:04d}.jpg").convert("RGB").crop(box)
+        c = np.asarray(icon.crop((40, 30, 105, 90))).mean()      # 中央の白いバッジ
+        assert c > 170, f"Userscriptsアイコンの照合用画像がずれている (中央の明るさ {c:.0f})"
+        _US_TMPL.append(_gray4(icon))
+    return _US_TMPL[0]
+
+
+def _find_us_icon(im):
+    """Userscriptsアイコンの左上(元動画座標)。見つからなければ None。"""
+    from scipy.signal import fftconvolve
+    I, T = _gray4(im), _us_template()
+    th, tw = T.shape
+    ones = np.ones_like(T)
+    s_ii = fftconvolve(I * I, ones, mode="valid")
+    s_it = fftconvolve(I, T[::-1, ::-1], mode="valid")
+    ssd = (s_ii - 2 * s_it + (T * T).sum()) / T.size
+    y, x = np.unravel_index(np.argmin(ssd), ssd.shape)
+    _find_us_icon.last = float(ssd[y, x])
+    return (x * 4, y * 4) if ssd[y, x] < US_SSD_MAX else None
+
+
+def _has_folders(im):
+    a = np.asarray(im.crop((0, 190, 720, 1360))).astype(int)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    return int(((b > 200) & (g > 150) & (r < 140) & (b - r > 90)).sum()) > 1500   # 水色のフォルダ
+
+
+def conceal_files_list(im):
+    if not _has_folders(im):
+        return
+    FILES_HITS[0] += 1
+    keep = None
+    pos = _find_us_icon(im)
+    box0 = US_ICON_SRC[2]
+    if pos and abs(pos[0] - box0[0]) > 8 or pos and abs(pos[1] - box0[1]) > 8:
+        pos = None     # スクロール途中の一瞬の一致は使わない（静止位置の時だけ残す＝ちらつき防止）
+    if pos:
+        x, y = pos
+        keep = (max(0, x + US_TILE[0]), max(190, y + US_TILE[1]), x + US_TILE[2], y + US_TILE[3])
+        FILES_HITS[1] += 1
+    snap = im.copy()
+    blur_region(im, (0, 190, 720, 1420))
+    if keep and keep[2] > keep[0] and keep[3] > keep[1]:
+        im.paste(snap.crop(keep), keep[:2])
+
+
+AVATAR_C, AVATAR_R = (669, 366), 38      # Gemini右上のアカウント画像（元動画で実測）
+AVATAR_HITS = [0]
+
+
+def conceal_avatar(im):
+    """青い縁の丸（アカウント画像）があれば、黒地に灰色の丸で置き換える。暗く被せた画面でも同じ明るさに合わせる。"""
+    a = np.asarray(im)
+    cx, cy = AVATAR_C
+    ring = []
+    for k in range(24):
+        ang = 2 * math.pi * k / 24
+        x, y = int(cx + 34 * math.cos(ang)), int(cy + 34 * math.sin(ang))
+        r, g, b = a[y, x, :3].astype(int)
+        ring.append((b > 80 and b > r + 40, b))
+    hits = [b for ok, b in ring if ok]
+    if len(hits) >= 10:
+        k = min(1.0, (sum(hits) / len(hits)) / 235)
+        d = ImageDraw.Draw(im)
+        d.ellipse([cx - 43, cy - 43, cx + 43, cy + 43], fill=(0, 0, 0))
+        d.ellipse([cx - 26, cy - 26, cx + 26, cy + 26], fill=tuple(int(v * k) for v in (95, 99, 104)))
+        AVATAR_HITS[0] += 1
+
+
+# ---------------- 右の列（見出し＋手順カード） ----------------
+HEAD = "iPhoneでも、Safariで。"
+CARD_W, CARD_H, CARD_GAP = COL_R - COL_X, 72, 16
+
+
+def head_size():
+    for s in range(64, 40, -2):
+        if G.text_width(HEAD, s) <= COL_R - COL_X:
+            return s
+    return 40
+
+
+def col_layout():
+    hs = head_size()
+    total = hs * 1.25 + 20 + 26 * 1.5 + 28 + 4 * CARD_H + 3 * CARD_GAP + 16 + 64
+    y0 = (PHONE_BOTTOM + PY) / 2 - total / 2
+    return dict(hs=hs, head_y=y0 + hs * 0.62, sub_y=y0 + hs * 1.25 + 20 + 13,
+                cards_y=y0 + hs * 1.25 + 20 + 26 * 1.5 + 28)
+
+
+@G.lru_cache(maxsize=None)
+def card_sprite(i, state):
+    """state: title（タイトル: 全部同じ強さ）/ active / done / todo。"""
+    sh, spad = G.shadow_sprite(CARD_W, CARD_H, 16, blur=10)
+    card = Image.new("RGBA", sh.size, (0, 0, 0, 0))
+    card.alpha_composite(G.with_alpha(sh, 1.0 if state in ("active", "title") else 0.5), (0, 5))
+    d = ImageDraw.Draw(card)
+    fill = (255, 255, 255, 255) if state in ("active", "title", "done") else (255, 255, 255, 150)
+    d.rounded_rectangle([spad, spad, spad + CARD_W - 1, spad + CARD_H - 1], radius=16, fill=fill)
+    if state == "active":
+        d.rounded_rectangle([spad, spad, spad + 5, spad + CARD_H - 1], radius=2, fill=G.INK + (255,))
+    ccx, ccy = spad + 24 + 16, spad + CARD_H / 2
+    if state == "done":
+        d.ellipse([ccx - 16, ccy - 16, ccx + 16, ccy + 16], fill=G.CHECK + (255,))
+        d.line([(ccx - 7, ccy), (ccx - 2, ccy + 5), (ccx + 8, ccy - 6)], fill=(255, 255, 255, 255), width=3,
+               joint="curve")
+    else:
+        dark = state in ("active",)
+        d.ellipse([ccx - 16, ccy - 16, ccx + 16, ccy + 16],
+                  fill=(G.INK if dark else (232, 238, 234)) + (255,))
+        d.text((ccx, ccy), str(i + 1), font=G.font(20),
+               fill=((255, 255, 255) if dark else (G.INK if state == "title" else G.SUB)) + (255,), anchor="mm")
+    color = G.SUB if state == "todo" else G.INK
+    ts = G.text_sprite(CARDS[i], 30, color, True)
+    assert ts.width <= CARD_W - 90, f"カードの文字が長い: {CARDS[i]}"
+    card.alpha_composite(ts, (spad + 72 - 2, int(spad + (CARD_H - ts.height) / 2)))
+    return card, spad
+
+
+@G.lru_cache(maxsize=None)
+def note_sprite():
+    w, h = CARD_W, 64
+    sh, spad = G.shadow_sprite(w, h, 14, blur=8)
+    sp = Image.new("RGBA", sh.size, (0, 0, 0, 0))
+    sp.alpha_composite(G.with_alpha(sh, 0.6), (0, 4))
+    d = ImageDraw.Draw(sp)
+    d.rounded_rectangle([spad, spad, spad + w - 1, spad + h - 1], radius=14, fill=(255, 255, 255, 255))
+    t1 = G.text_sprite("注意", 22, G.INK, True)
+    t2 = G.text_sprite("保存名は .js で終わること（.user なら .js を足す）", 22, G.SUB, False)
+    assert 24 + t1.width + 12 + t2.width <= w, "注意の文が長い"
+    sp.alpha_composite(t1, (spad + 22, int(spad + (h - t1.height) / 2)))
+    sp.alpha_composite(t2, (spad + 22 + t1.width + 8, int(spad + (h - t2.height) / 2)))
+    return sp, spad
+
+
+def col_parts(card_states, note=False):
+    """右の列の部品 [(sprite, x, y)]。card_states は4枚分の state。"""
+    L = col_layout()
+    parts = [(G.text_sprite(HEAD, L["hs"], G.INK, True), COL_X - 2, None, L["head_y"]),
+             (G.text_sprite("Userscriptsで動きます・数値はすべて推定値", 24, G.SUB, False), COL_X - 2, None, L["sub_y"])]
+    out = [(sp, x, yc - sp.height / 2) for sp, x, _, yc in parts]
+    for i, st in enumerate(card_states):
+        sp, spad = card_sprite(i, st)
+        out.append((sp, COL_X - spad, L["cards_y"] + i * (CARD_H + CARD_GAP) - spad))
+    if note:
+        sp, spad = note_sprite()
+        out.append((sp, COL_X - spad, L["cards_y"] + 4 * (CARD_H + CARD_GAP) - spad))
+    return out
+
+
+def states_for(card):
+    return tuple("done" if i < card else ("active" if i == card else "todo") for i in range(4))
+
+
+TITLE_STATES = ("title",) * 4
+
+
+def compose(phone_im, card, note=False, track=None, t=0.0, all_done=False):
+    img = G.new_canvas(W, H)
+    G.blit(img, phone_layer(phone_im), 0, 0)
+    if track is not None:
+        draw_pointer(img, track, t)
+    st = ("done",) * 4 if all_done else (TITLE_STATES if card is None else states_for(card))
+    for sp, x, y in col_parts(st, note):
+        G.blit(img, sp, x, y)
     return img
 
-# ---------------- 静止フレーム間引き + 可変ディレイGIF ----------------
-def pointer_state(tr,t):
-    """ポインターの見た目を決める値。前フレームと違えば「動いている」。"""
-    x,y,ripple,_,_=pointer_at(tr,t)
-    return (round(x,1),round(y,1),None if ripple is None else round(ripple,3))
 
-def frame_changed(a,b):
-    d=ImageChops.difference(a,b).convert("L").point(lambda x:255 if x>DIFF_LEVEL else 0)
-    return d.histogram()[255]>DIFF_PIXELS
+# ---------------- 静止フレーム間引き ----------------
+def pointer_state(tr, t):
+    x, y = track_xy(tr, t)
+    tap = None
+    for tp in tr["taps"]:
+        if 0 <= t - tp["t"] < RIPPLE_SEC:
+            tap = round(t - tp["t"], 3)
+    return (round(x, 1), round(y, 1), tap)
 
-def encode_gif(src_dir,pal_opts,use_opts,dst):
-    pal=WORK/"pal.png"
-    subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(FPS),
-        "-i",str(src_dir/"%04d.png"),"-vf",f"palettegen={pal_opts}",str(pal)],check=True)
-    subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(FPS),
-        "-i",str(src_dir/"%04d.png"),"-i",str(pal),
-        "-lavfi",f"[0:v][1:v]paletteuse={use_opts}","-loop","0",str(dst)],check=True)
 
-def set_gif_delays(path,delays_cs):
-    """GIF構造を正しくたどり、各フレームのGCE表示時間を上書きする(LZWデータ内は触らない)。"""
-    b=bytearray(path.read_bytes())
-    assert b[:6] in (b"GIF87a",b"GIF89a"), "not a GIF"
-    i=13
-    if b[10]&0x80: i+=3*(2<<(b[10]&7))          # グローバルカラーテーブル
-    gce=[]
-    while True:
-        t=b[i]
-        if t==0x3B: break                         # trailer
-        if t==0x21:                               # 拡張ブロック
-            if b[i+1]==0xF9: gce.append(i+4)      # 21 F9 04 packed [delay lo] [delay hi] ...
-            i+=2
-            while b[i]: i+=b[i]+1
-            i+=1
-        elif t==0x2C:                             # 画像ディスクリプタ
-            pk=b[i+9]; i+=10
-            if pk&0x80: i+=3*(2<<(pk&7))          # ローカルカラーテーブル
-            i+=1                                  # LZW最小コードサイズ
-            while b[i]: i+=b[i]+1
-            i+=1
-        else: raise ValueError(f"unexpected GIF block 0x{t:02x} at {i}")
-    if len(gce)!=len(delays_cs):
-        raise RuntimeError(f"GCE数 {len(gce)} != 採用フレーム数 {len(delays_cs)}")
-    for pos,cs in zip(gce,delays_cs): b[pos:pos+2]=int(cs).to_bytes(2,"little")
-    path.write_bytes(bytes(b))
+def frame_changed(a, b):
+    d = ImageChops.difference(a, b).convert("L").point(lambda x: 255 if x > DIFF_LEVEL else 0)
+    return d.histogram()[255] > DIFF_PIXELS
 
-def read_gif_delays_ms(path):
-    im=Image.open(path); d=[]
-    for f in range(im.n_frames):
-        im.seek(f); d.append(im.info.get("duration",0))
-    return d
 
 def main():
     check_scenes()
-    tracks,close_track=build_all_tracks()     # 抽出前に速度表を出して assert(早期失敗)
-    if WORK.exists(): shutil.rmtree(WORK)
-    out=WORK/"out"; out.mkdir(parents=True)
-    print("geometry: phone",(PX,PY,PHONE_W,PHONE_H),"screen",(SX,SY,SCREEN_W,SCREEN_H),
-          "content",(CONTENT_X,CONTENT_Y,CW,CH))
-    hold=[]                 # 採用フレームごとの表示コマ数(1コマ=1/FPS秒)
-    st={"last":None,"src":0,"pinned":0}
-    def emit(img,pinned):
-        st["src"]+=1; st["pinned"]+=pinned
-        if st["last"] is None or pinned or frame_changed(img,st["last"]):
-            img.save(out/f"{len(hold):04d}.png"); hold.append(1); st["last"]=img
+    tracks, close_track = build_all_tracks()
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    WORK.mkdir(parents=True)
+    print("geometry: phone", (PX, PY, PHONE_W, PHONE_H), "screen", (SX, SY, SCREEN_W, SCREEN_H),
+          "content", (CONTENT_X, CONTENT_Y, CW, CH))
+    # 1. 場面ごとに「素材コマ（キャンバス合成前の画面）」を並べる。静止判定は旧版と同じ（画面の差分、
+    #    ポインター区間は固定）。ここで決めた静止は、そのまま前のコマを繰り返す。
+    plan = []        # (phone_im, card, note, track, t, all_done, caption_time)
+    t_out = 0.0
+    title_frame = extract(CLOSE_VIDEO, CLOSE_SRC, CLOSE_SRC + 0.2, 0.2, False, "title")[0]
+    n_title = round(T_TITLE * FPS)
+    for k in range(n_title):
+        plan.append((title_frame, None, False, None, 0.0, False))
+    starts = []
+    for i, (vid, s0, e0, od, card, blur) in enumerate(SCENES):
+        frames = extract(vid, s0, e0, od, blur, f"s{i}")
+        starts.append(len(plan))
+        for k, fr in enumerate(frames):
+            plan.append((fr, card, i in NOTE_SCENES, tracks[i], k / FPS, False))
+    fr = extract(CLOSE_VIDEO, CLOSE_SRC, CLOSE_SRC + 0.2, 0.2, False, "end")[0]
+    starts.append(len(plan))
+    n_close = round(CLOSE_DUR * FPS)
+    for k in range(n_close):
+        plan.append((fr, 3, False, close_track, k / FPS, k >= n_close // 2 + 4))
+    outro_start = len(plan)
+    total = outro_start + OUTRO
+    # タップの出力時刻（GIF上の秒）
+    rows = []
+    for i, tr in enumerate(tracks + [close_track]):
+        base = starts[i] / FPS
+        for tp in tr["taps"]:
+            f = math.ceil((base + tp["t"]) * FPS - 1e-9)
+            p = track_xy(tr, f / FPS - base)
+            q = tp["xy"]
+            assert math.dist(p, q) < 0.01, f"{tp['name']}: pointer != target"
+            assert SX <= q[0] <= SX + SCREEN_W and SY <= q[1] <= SY + SCREEN_H
+            sx, sy = TARGET_SRC[tp["name"]]
+            rows.append(f"scene {str(tr['label']):5s} {tp['name']:10s} src=({sx},{sy}) t={base + tp['t']:6.2f}s "
+                        f"frame={f:3d} center=({q[0]:7.2f},{q[1]:7.2f}) pointer=({p[0]:7.2f},{p[1]:7.2f}) "
+                        f"delta=({p[0] - q[0]:.2f},{p[1] - q[1]:.2f})")
+    G.update_targets(f"install-safari (1160x720, {FPS}fps)",
+                     ["# 元動画(720x1560)の実測 -> src_uv() -> screen_xy()。タップが始まる最初のコマでポインター中心と比較",
+                      f"# content=({CONTENT_X},{CONTENT_Y},{CW}x{CH})"] + rows)
+    for r in rows:
+        print(" ", r)
+    # 字幕
+    cap_items = []
+    for a, b, text in CAPTION_GROUPS:
+        t0 = starts[a] / FPS - (CAPTION_LEAD if a == 0 else 0)
+        t1 = (starts[b + 1] if b + 1 < len(starts) else outro_start) / FPS
+        cap_items.append((t0, t1, text))
+    captions = G.Captions(cap_items, W, H)
+    print("captions:", " | ".join(f"{a:.2f}-{b:.2f} {c}" for a, b, c in cap_items))
+
+    # 2. 描画。静止（画面の差がノイズ以下・ポインター固定）は、前のコマの素材をそのまま使う
+    sink = G.FrameSink(WORK / "out")
+    first = None
+    last_src = None
+    last_ps = None
+    check = WORK / "check"
+    check.mkdir()
+    for f in range(total):
+        t = f / FPS
+        if f < outro_start:
+            ph, card, note, tr, tl, done = plan[f]
+            if tr is not None:
+                ps = pointer_state(tr, tl)
+                pinned = (ps != last_ps) or (ps[2] is not None)
+                last_ps = ps
+            else:
+                pinned = False
+            if last_src is not None and not pinned and f not in starts and not frame_changed(ph, last_src):
+                ph = last_src
+            last_src = ph
+            img = compose(ph, card, note, tr, tl, done)
+            fade = 1.0
         else:
-            hold[-1]+=1     # 静止: 直前の採用フレームの表示を1コマ延ばす
-    def run_scene(frames,step,cap,track,warn=False):
-        """track は場面の出力尺(秒)で組み立て済み。フレーム k の場面内時刻は k/FPS 秒。"""
-        base=st["src"]/FPS; prev=None
-        for tp in track["taps"]:                  # タップの出力GIF時刻(秒)を記録
-            TAP_OUTPUT_TIMES.append((track["label"],tp["j"],base+tp["t"],tp["name"]))
-        for k,fr in enumerate(frames):
-            t=k/FPS
-            ps=pointer_state(track,t)
-            pinned=(k==0) or (ps!=prev) or (ps[2] is not None)   # 場面頭・移動中・波紋中は間引かない
-            prev=ps
-            emit(compose(fr,step,cap,warn=warn,track=track,t=t),pinned)
-    for i,(vid,s0,e0,od,step,cap,blur) in enumerate(SCENES):
-        frames=extract(vid,s0,e0,od,blur,f"s{i}",BLUR_SRC_END.get(i))
-        run_scene(frames,step,cap,tracks[i],warn=(i in WARN_SCENES))
-    # closing: freeze clean 23x badge frame (panel scroll glitch 14-18s unused)
-    fr=extract(CLOSE_VIDEO,CLOSE_SRC,CLOSE_SRC+0.2,0.2,False,"end")[0]
-    run_scene([fr]*round(CLOSE_DUR*FPS),5,"同意→右上にバッジ、計測スタート",close_track)
-    with open(WORK/"tap_times.tsv","w") as f:
-        for sc,ti,t,name in TAP_OUTPUT_TIMES:
-            print(f"  tap scene {sc} #{ti} {name}: {t:.2f}s"); f.write(f"{sc}\t{ti}\t{t:.3f}\n")
+            img = G.new_canvas(W, H)
+            tl = (f - outro_start) / FPS
+            fade = 1 - G.ENTER(G.prog(tl, 0, 0.2))
+            if fade > 0.001:
+                ph, card, note, tr, tl2, done = plan[outro_start - 1]
+                lay = compose(ph, card, note, None, 0, done)
+                G.blit(img, lay, 0, 0, fade)
+            G.draw_outro(img, tl, OUTRO / FPS, compact=True)
+            if f >= total - 13:
+                te = (f - (total - 13)) / FPS
+                a, dy = G.enter(te, 0.0, 0.28, 12)
+                G.blit(img, phone_layer(title_frame), 0, dy, a)
+                for k, (sp, x, y) in enumerate(col_parts(TITLE_STATES)):
+                    a, dy = G.enter(te, 0.04 * min(k, 5), 0.28, 12)
+                    G.blit(img, sp, x, y + dy, a)
+        captions.draw(img, t)
+        out = img.convert("RGB")
+        if f == 0:
+            first = np.asarray(out)
+        if f in starts or f in (total - 1, outro_start + 30) or (f % 25 == 0):
+            out.save(check / f"{f:04d}.png")
+        sink.add(out)
+    sd = np.abs(first.astype(int) - np.asarray(out).astype(int))
+    print(f"loop seam: last vs first max diff {sd.max()}")
+    assert sd.max() <= 2
+    print("avatar concealed in", AVATAR_HITS[0], "source frames; GitHub account name blurred in",
+          GH_HITS[0], "source frames; file list blurred in", FILES_HITS[0],
+          "frames (Userscripts tile kept in", FILES_HITS[1], ")")
+    G.write_gif(sink, ROOT / "install-safari.gif", keep_colors=[G.INK, G.SUB, G.WHITE, G.CHECK, G.PRODUCT])
+    print(f"title {T_TITLE:.2f}s, scenes {starts[0] / FPS:.2f}-{outro_start / FPS:.2f}s, outro {OUTRO / FPS:.2f}s, "
+          f"total {total / FPS:.2f}s")
 
-    assert sum(hold)==st["src"]
-    delays=[h*CS for h in hold]
-    print(f"src frames {st['src']} ({st['src']/FPS:.2f}s @ {FPS}fps), kept {len(hold)}, "
-          f"pinned {st['pinned']}, longest hold {max(delays)/100:.2f}s")
 
-    chosen=None; tried=[]
-    for j,(po,uo) in enumerate(LADDER):
-        tmp=WORK/f"try{j}.gif"
-        encode_gif(out,po,uo,tmp)
-        set_gif_delays(tmp,delays)
-        mb=tmp.stat().st_size/1e6; tried.append((mb,j,tmp))
-        print(f"  [{j}] {po} {uo} -> {mb:.2f} MB")
-        if mb<=SOFT_MB: chosen=(mb,j,tmp); break
-    if chosen is None:
-        ok=[t for t in tried if t[0]<=HARD_MB]
-        if not ok: raise SystemExit(f"ERROR: 全設定で {HARD_MB}MB 超過: {[round(t[0],2) for t in tried]}")
-        chosen=min(ok,key=lambda t:t[1])          # 上限内で最も高品質
-    mb,j,tmp=chosen
-    dst=ROOT/"install-safari.gif"; shutil.copyfile(tmp,dst)
-
-    got=read_gif_delays_ms(dst)                    # 書き込んだ表示時間を読み戻して検証
-    if got!=[d*10 for d in delays]:
-        bad=next(k for k,(a,b) in enumerate(zip(got,[d*10 for d in delays])) if a!=b)
-        raise SystemExit(f"ERROR: delay mismatch at frame {bad}: {got[bad]}ms")
-    print(f"chosen [{j}] {LADDER[j]}  size {mb:.2f} MB  frames {len(got)}  "
-          f"dur {sum(got)/1000:.2f}s (expected {st['src']/FPS:.2f}s)")
-
-if __name__=="__main__":
+if __name__ == "__main__":
     main()

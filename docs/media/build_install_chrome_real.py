@@ -1,58 +1,57 @@
 #!/usr/bin/env python3
-"""Chrome 版インストール手順 GIF を実画面スクリーンショットから生成する（v2）。
+"""Chrome 版インストール手順 GIF を実画面スクリーンショットから生成する（v3: 設計書7章の見た目）。
 
-前版の失敗: 実画面を拡大パンして切り取り、全体像と因果が失われた。
-v2 の原則:
-  - 冒頭は ZIP ファイルだけの状態から始める（展開済みフォルダをいきなり見せない）
-  - ファイルマネージャも Chrome も最大化した全画面を、パン・ズーム・部分切り取り
-    なしで全体が入るよう縮小して見せる
-  - 1場面1アクション。クリックで画面が変わる遷移はハードカット、
-    別アプリへの移動だけ短いフェード
+承認済みの前提（変えない）: 実画面・全画面（パン/ズーム/部分切り取りなし）・ZIP展開の因果順・
+Mac風フレーム・カーソル平均600px/s・1場面1アクション。
+v3で設計書（20261219_gemini-power-meter_readme-gif-design.md）から適用したもの:
+  - 25fps、全コマの待ち時間が40msの倍数。1コマ目は完成したチェックリストのタイトル
+    「Chromeへの導入は4ステップ」＋カード4枚（2.4秒からまとめて消える）
+  - 共通の柔らかいグラデーション背景、薄い影の窓（角丸12px）。窓の3つの丸は灰色（信号色を使わない）
+  - 字幕は下中央の白ピル（手順ごとに1文）。窓のタイトルバー右に進み具合「手順 n/4」、完了でチェック
+  - クリック: カーソルが120msで90%に縮んで戻り、押した位置に直径28pxの輪が300msで広がって消える
+  - 注目の輪（クリックしない対象）は灰色の細い輪（旧版の黄色い輪はやめた）
+  - 遷移はカット。クロスフェードはファイル→Chromeへの切り替え1回だけ（0.32秒）
+  - 最後はロゴのアウトロ（2.48秒）→タイトルのチェックリストに戻ってループする
+  - 寄り（ズーム）は使わない（承認済みの「全画面で見せる」を優先。設計の寄り①②は外した）
 
-入力: docs/media/real-shots2/*-full.png（1920x1080、上部38pxはOSトップパネル）
-出力: docs/media/install-chrome.gif / install-chrome-contact.png
-チェック用フレーム: /tmp/chrome-gif2/check/
+入力: docs/media/real-shots2/*-full.png（1920x1080、上部38pxはOSトップパネルなので切り落とす）
+出力: docs/media/install-chrome.gif
+チェック用フレーム: ~/.cache/chrome-gif3/check/
 """
-import json
 import math
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gif_common as G  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SHOTS = HERE / "real-shots2"
 OUT = HERE / "install-chrome.gif"
-CONTACT = HERE / "install-chrome-contact.png"
-WORK = Path("/tmp/chrome-gif2")
-FRAMES = WORK / "frames"
+WORK = Path.home() / ".cache/chrome-gif3"
 CHECK = WORK / "check"
-
-FONT_R = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
-FONT_B = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+FPS = G.FPS
 
 # ---- レイアウト ---------------------------------------------------------
-FPS = 25
 W, H = 1160, 720
-TOP = 48                    # ステップ帯
-CAP_H = 76                  # キャプション帯
-SCR_Y = TOP
-SCR_H = H - TOP - CAP_H     # 596
-CAP_Y = TOP + SCR_H
 CROP_TOP = 38               # OSトップパネル（時刻・通知）を切り落とす
 SRC_W, SRC_H = 1920, 1080 - CROP_TOP
-# Mac風ウィンドウフレーム（演出。実画面はLinuxのまま）
-WIN_X, WIN_Y = 24, SCR_Y + 6
-WIN_W, WIN_H = W - 48, SCR_H - 12
+WIN_Y = 40
+WIN_BOTTOM = H - G.CAP_BOTTOM - G.CAP_H - 16      # 字幕と窓の間は16px
 TITLE_H = 30
 WIN_R = 12
-# 全画面が歪まず全体入る等倍率。パン・ズーム・部分切り取りはしない。
-S = min((WIN_W - 4) / SRC_W, (WIN_H - TITLE_H - 4) / SRC_H)
-IMG_W, IMG_H = round(SRC_W * S), round(SRC_H * S)
-X_OFF = WIN_X + (WIN_W - IMG_W) // 2
-Y_OFF = WIN_Y + TITLE_H + (WIN_H - TITLE_H - IMG_H) // 2
+BORDER = 2
+IMG_H = WIN_BOTTOM - WIN_Y - TITLE_H - BORDER
+S = IMG_H / SRC_H           # 全画面が歪まず全体入る等倍率（パン・ズーム・部分切り取りなし）
+IMG_W = round(SRC_W * S)
+WIN_W = IMG_W + 2 * BORDER
+WIN_H = TITLE_H + IMG_H + BORDER
+WIN_X = (W - WIN_W) // 2
+X_OFF, Y_OFF = WIN_X + BORDER, WIN_Y + TITLE_H
+assert WIN_X >= 56, "外周の余白は左右56px以上"
 
 
 def to_canvas(x, y):
@@ -60,24 +59,19 @@ def to_canvas(x, y):
     return (x * S + X_OFF, (y - CROP_TOP) * S + Y_OFF)
 
 
-# ---- タイミング ---------------------------------------------------------
-XF = 8                      # フェード遷移（フレーム）
-LEAD = 12                   # 冒頭の静止
-CLICK_HOLD = 12             # クリック後の静止（波紋が見える）
-RING_HOLD = 18
-TAIL = 8                    # 場面末尾の静止
-END_HOLD = 14
-LOOP_XF = 15                # ループ継ぎ目のフェード＋ポインター帰還
+# ---- タイミング（フレーム） ---------------------------------------------
+T_TITLE = 75                # 3.0秒のタイトル
+WIN_IN = 10                 # 窓の入場 0.4秒
+XF = 8                      # クロスフェード（1回だけ、0.32秒）
+CLICK_HOLD = 10             # クリック後の静止（輪が見える）
+RING_HOLD = 12
+TAIL = 4                    # 場面末尾の静止
+END_HOLD = 10
+OUTRO = 62                  # 2.48秒（設計は2.5秒。25fpsのコマに合わせる）
 PTR_SPEED = 600.0           # ポインター平均速度 px/s（全場面共通の1式）
-MOVE_MIN, MOVE_MAX = 0.32, 2.10   # 秒。遠距離でだらだらしない上限
-MAX_SEC = 36.0
-SIZE_SOFT = 15 * 1024 * 1024
-LADDER = [dict(colors=256, bayer=3), dict(colors=256, bayer=4),
-          dict(colors=256, bayer=5), dict(colors=192, bayer=5),
-          dict(colors=160, bayer=5), dict(colors=128, bayer=5)]
+MOVE_MIN, MOVE_MAX = 0.32, 2.10
 
 # ---- 個人情報の除去（1920x1080系の実測ボックス） -------------------------
-# (box, 置換テキスト or None)  None は背景色で塗るだけ
 CONCEAL = {
     "00-zip-full":       [((163, 104, 214, 136), "ホーム")],
     "01-menu-full":      [((163, 104, 214, 136), "ホーム")],
@@ -86,88 +80,42 @@ CONCEAL = {
     "07-card-full":      [((622, 530, 920, 554), None)],   # 拡張機能ID
 }
 
-P0 = (580.0, 350.0)         # ループ起点のポインター位置
+P0 = (580.0, 350.0)         # 窓が出たときのポインター位置
 
-# enter: fade=別アプリへの移動 / cut=直前のクリックで画面が変わる
+# enter: fade=クロスフェード（1回だけ） / cut
 # actions: (kind, name, (x, y))  座標は1920x1080系の実測値
 SCENES = [
-    dict(shot="00-zip-full", group=0, enter="fade",
-         main="GitHubの Code → Download ZIP で入手",
-         sub="ダウンロードしたZIPを右クリックします",
-         actions=[("ring", "zip", (67, 187))]),
-    dict(shot="01-menu-full", group=0, enter="cut",
-         main="ZIPを右クリック →「ここに展開」",
-         sub="メニューの「ここに展開」をクリック",
-         actions=[("click", "extract", (138, 572))]),
-    dict(shot="02-extracted-full", group=0, enter="cut",
-         main="展開できました",
-         sub="フォルダができたら、Chromeを開きます",
-         actions=[("ring", "folder", (67, 187))]),
-    dict(shot="03b-typed-full", group=1, enter="fade",
-         main="Chromeのアドレスバーに chrome://extensions",
-         sub="入力してEnterキーを押します",
-         actions=[("ring", "address", (420, 116))]),
-    dict(shot="04-ext-full", group=1, enter="cut",
-         main="デベロッパーモードをON",
-         sub="右上のトグルをクリックします",
-         actions=[("click", "devmode", (1888, 181))]),
-    dict(shot="05-devmode-full", group=1, enter="cut",
-         main="「パッケージ化されていない拡張機能を読み込む」",
-         sub="左上に現れたボタンをクリックします",
-         actions=[("click", "load", (221, 251))]),
+    dict(shot="00-zip-full", group=0, enter="cut", actions=[("ring", "zip", (67, 187))]),
+    dict(shot="01-menu-full", group=0, enter="cut", actions=[("click", "extract", (138, 572))]),
+    dict(shot="02-extracted-full", group=0, enter="cut", actions=[("ring", "folder", (67, 187))]),
+    dict(shot="03b-typed-full", group=1, enter="fade", actions=[("ring", "address", (420, 116))]),
+    dict(shot="04-ext-full", group=1, enter="cut", actions=[("click", "devmode", (1888, 181))]),
+    dict(shot="05-devmode-full", group=2, enter="cut", actions=[("click", "load", (221, 251))]),
     dict(shot="06-dialog-full", group=2, enter="cut",
-         main="extensionフォルダを選んで「選択」",
-         sub="展開したフォルダの中の extension です",
-         actions=[("ring", "extrow", (700, 210)),
-                  ("click", "select", (1437, 934))]),
-    dict(shot="07-card-full", group=2, enter="cut",
-         main="追加できました",
-         sub="カードのトグルがONになっているか確認",
-         actions=[("ring", "toggle", (968, 630))]),
-    dict(shot="08-gemini-full", group=3, enter="fade",
-         main="Geminiを開くと右上に緑のバッジ",
-         sub="バッジをクリックします",
-         actions=[("click", "badge", (1782, 263))]),
-    dict(shot="09-consent-full", group=3, enter="cut",
-         main="説明を読んで「くわしい推定を使う」",
-         sub="文字数だけを数えます。本文は保存も送信もしません",
-         actions=[("click", "consent", (1624, 664))]),
-    dict(shot="10-started-full", group=3, enter="cut",
-         main="計測スタート",
-         sub="質問するたび、推定がここに表示されます",
-         actions=[("ring", "wh", (1580, 413))]),
+         actions=[("ring", "extrow", (700, 210)), ("click", "select", (1437, 934))]),
+    dict(shot="07-card-full", group=2, enter="cut", actions=[("ring", "toggle", (968, 630))]),
+    dict(shot="08-gemini-full", group=3, enter="cut", actions=[("click", "badge", (1782, 263))]),
+    dict(shot="09-consent-full", group=3, enter="cut", actions=[("click", "consent", (1624, 664))]),
+    dict(shot="10-started-full", group=3, enter="cut", actions=[("ring", "wh", (1580, 413))]),
 ]
-GROUPS = ["1 ZIPを展開", "2 拡張機能ページ", "3 フォルダを選択", "4 Geminiで開始"]
+# 手順（タイトルのカード／字幕）。字幕は1手順1文・20字以内
+STEPS = ["ZIPを入手して展開", "デベロッパーモードをオン", "フォルダを選んで読み込む", "Geminiを開いて同意"]
+CAPTIONS_BY_GROUP = ["ZIPを入手して展開", "拡張機能ページでデベロッパーモードをオン",
+                     "展開したフォルダを選んで読み込む", "Geminiを開いて、初回だけ同意"]
 N_SC = len(SCENES)
-
-ACCENT = (26, 115, 232)
-RING_C = (249, 171, 0)
-BG = (32, 33, 36)
-DIP_C = (250, 250, 250)
+assert sum(1 for s in SCENES if s["enter"] == "fade") <= 1, "クロスフェードは1本1回まで"
 
 
-# ---- 共通 ---------------------------------------------------------------
-def font(path, size):
-    return ImageFont.truetype(path, size, index=0)
+def dist(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def ease(u):
-    u = min(max(u, 0.0), 1.0)
-    return u * u * (3 - 2 * u)
-
-
-def ease_out(u):
-    u = min(max(u, 0.0), 1.0)
-    return 1 - (1 - u) ** 3
+def lerp(a, b, u):
+    return (a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u)
 
 
 def ease_move(u):
-    """ポインター移動用: 加速25%・等速50%・減速25%の台形速度プロファイル。
-
-    速度は smoothstep ランプで連続に立ち上がり/立ち下がるため、
-    フレーム間移動量の段差（カクつき）が出ない。ピーク速度は平均の
-    1/(1-0.25)=1.33倍で、smoothstep単体（1.5倍）より低く抑えられる。
-    """
+    """ポインター移動用: 加速25%・等速50%・減速25%の台形速度プロファイル（承認版と同じ）。"""
     u = min(max(u, 0.0), 1.0)
     a = 0.25
     if u < a:
@@ -179,72 +127,17 @@ def ease_move(u):
     return (0.5 * a + (u - a)) / (1 - a)
 
 
-def lerp(a, b, u):
-    return (a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u)
-
-
-def dist(a, b):
-    return math.hypot(a[0] - b[0], a[1] - b[1])
-
-
-def composite(canvas, patch, x, y):
-    x0, y0 = max(x, 0), max(y, 0)
-    x1, y1 = min(x + patch.width, canvas.width), min(y + patch.height, canvas.height)
-    if x1 <= x0 or y1 <= y0:
-        return
-    canvas.alpha_composite(patch.crop((x0 - x, y0 - y, x1 - x, y1 - y)), (x0, y0))
-
-
-def with_alpha(layer, k):
-    if k >= 1:
-        return layer
-    out = layer.copy()
-    out.putalpha(layer.getchannel("A").point(lambda v: int(v * k + 0.5)))
-    return out
-
-
-def run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        print(r.stderr[-4000:], file=sys.stderr)
-        raise SystemExit(f"command failed: {' '.join(map(str, cmd[:4]))} ...")
-    return r.stdout
-
-
-# ---- 素材 ---------------------------------------------------------------
-def load_shot(name):
-    im = Image.open(SHOTS / f"{name}.png").convert("RGB")
-    assert im.size == (1920, 1080), f"{name} size {im.size}"
-    d = ImageDraw.Draw(im)
-    for k, (box, text) in enumerate(CONCEAL.get(name, [])):
-        x0, y0, x1, y1 = box
-        # 背景色はボックス内側の上端から取る（パンくずのピル色に合わせる）
-        bg = im.getpixel(((x0 + x1) // 2, y0 + 2))
-        d.rectangle(box, fill=bg)
-        if text:
-            fnt = font(FONT_R, 19 if (x1 - x0) > 44 else 15)
-            d.text(((x0 + x1) / 2, (y0 + y1) / 2), text, font=fnt,
-                   fill=(51, 51, 51), anchor="mm")
-        im.crop((max(x0 - 80, 0), max(y0 - 40, 0),
-                 min(x1 + 80, 1920), min(y1 + 40, 1080))) \
-          .resize((420, int(420 * (y1 - y0 + 80) / (x1 - x0 + 160))), Image.NEAREST) \
-          .save(CHECK / f"conceal_{name}_{k}.png")
-    im = im.crop((0, CROP_TOP, 1920, 1080))
-    return im.resize((IMG_W, IMG_H), Image.LANCZOS)
-
-
 # ---- タイムライン -------------------------------------------------------
 PTR_SEGS = []      # (f0, f1, p0, p1, label)
 EFFECTS = []       # (kind, f0, f1, pos)
 TARGETS = []       # (kind, frame, scene, canvas_pos, name)
 STARTS = []
 SPEEDS = []
-
-f = 0
+f = T_TITLE
 ptr = P0
 for si, sc in enumerate(SCENES):
     STARTS.append(f)
-    f += LEAD if si == 0 else (XF if sc["enter"] == "fade" else 0)
+    f += WIN_IN if si == 0 else (XF if sc["enter"] == "fade" else 0)
     for kind, name, (x, y) in sc["actions"]:
         end = to_canvas(x, y)
         d = dist(ptr, end)
@@ -256,16 +149,12 @@ for si, sc in enumerate(SCENES):
         ptr = end
         TARGETS.append((kind, f, si, end, name))
         hold = CLICK_HOLD if kind == "click" else RING_HOLD
-        EFFECTS.append(("ripple" if kind == "click" else "ring", f, f + hold, end))
+        EFFECTS.append(("click" if kind == "click" else "ring", f, f + hold, end))
         f += hold
     f += END_HOLD if si == N_SC - 1 else TAIL
-
-# ループ: フェードしながらポインターを起点へ戻す
-LOOP_START = f
-PTR_SEGS.append((f, f + LOOP_XF, ptr, P0, "loop"))
-SPEEDS.append(("loop", dist(ptr, P0), LOOP_XF / FPS, dist(ptr, P0) / (LOOP_XF / FPS)))
-f += LOOP_XF
-TOTAL = f
+OUTRO_START = f
+TOTAL = f + OUTRO
+DONE_FRAME = next(fc for kind, fc, si, pos, name in TARGETS if name == "consent")
 
 
 def pointer_at(fr):
@@ -281,20 +170,48 @@ def pointer_at(fr):
 
 
 def scene_state(fr):
-    """(old, new, alpha)。alpha=1 で new のみ。cut は即 new。"""
-    if fr >= LOOP_START:
-        return (N_SC - 1, 0, ease((fr - LOOP_START) / LOOP_XF))
+    """(old, new, alpha)。alpha=1 で new のみ。"""
     for si in range(N_SC - 1, -1, -1):
         if fr >= STARTS[si]:
             if si > 0 and SCENES[si]["enter"] == "fade" and fr < STARTS[si] + XF:
-                return (si - 1, si, ease((fr - STARTS[si]) / XF))
+                return (si - 1, si, (fr - STARTS[si] + 1) / (XF + 1))
             return (None, si, 1.0)
     return (None, 0, 1.0)
 
 
-# ---- 描画部品 -----------------------------------------------------------
-def make_pointer():
-    k, pad, sc = 4, 8, 1.15
+def group_at(fr):
+    return SCENES[scene_state(fr)[1]]["group"]
+
+
+# 字幕: 手順ごと。手順の最初の場面の開始〜次の手順の開始（最後はアウトロの開始まで）
+_gstart = {}
+for si, sc in enumerate(SCENES):
+    _gstart.setdefault(sc["group"], STARTS[si])
+_gb = [_gstart[g] for g in range(4)] + [OUTRO_START]
+CAPTIONS = G.Captions([(_gb[g] / FPS, _gb[g + 1] / FPS, CAPTIONS_BY_GROUP[g]) for g in range(4)], W, H)
+
+
+# ---- 素材 ---------------------------------------------------------------
+def load_shot(name):
+    im = Image.open(SHOTS / f"{name}.png").convert("RGB")
+    assert im.size == (1920, 1080), f"{name} size {im.size}"
+    d = ImageDraw.Draw(im)
+    for k, (box, text) in enumerate(CONCEAL.get(name, [])):
+        x0, y0, x1, y1 = box
+        bg = im.getpixel(((x0 + x1) // 2, y0 + 2))
+        d.rectangle(box, fill=bg)
+        if text:
+            fnt = G.font(19 if (x1 - x0) > 44 else 15, False)
+            d.text(((x0 + x1) / 2, (y0 + y1) / 2), text, font=fnt, fill=(51, 51, 51), anchor="mm")
+        im.crop((max(x0 - 80, 0), max(y0 - 40, 0), min(x1 + 80, 1920), min(y1 + 40, 1080))) \
+          .resize((420, int(420 * (y1 - y0 + 80) / (x1 - x0 + 160))), Image.NEAREST) \
+          .save(CHECK / f"conceal_{name}_{k}.png")
+    im = im.crop((0, CROP_TOP, 1920, 1080))
+    return im.resize((IMG_W, IMG_H), Image.LANCZOS)
+
+
+def make_pointer(sc=1.15):
+    k, pad = 4, 8
     pts = [(0, 0), (0, 21), (5, 16.5), (8.6, 24.5), (11.6, 23.2), (8.1, 15.4), (14.6, 15.4)]
     size = (int(16 * sc + 2 * pad), int(26 * sc + 2 * pad))
     big = Image.new("RGBA", (size[0] * k, size[1] * k), (0, 0, 0, 0))
@@ -303,303 +220,234 @@ def make_pointer():
               fill=(0, 0, 0, 255), outline=(255, 255, 255, 255), width=7)
     spr = big.convert("RGBa").resize(size, Image.LANCZOS).convert("RGBA")
     shadow = Image.new("RGBA", size, (0, 0, 0, 0))
-    shadow.putalpha(spr.getchannel("A").point(lambda v: int(v * 0.35))
-                    .filter(ImageFilter.GaussianBlur(1.5)))
+    shadow.putalpha(spr.getchannel("A").point(lambda v: int(v * 0.35)).filter(ImageFilter.GaussianBlur(1.5)))
     out = Image.new("RGBA", size, (0, 0, 0, 0))
     out.alpha_composite(shadow, (1, 2))
     out.alpha_composite(spr)
     return out, pad
 
 
-def circle_patch(r, width, color, alpha, fill_alpha=0):
-    k = 3
-    R = int(math.ceil(r + width)) + 2
-    big = Image.new("RGBA", (2 * R * k, 2 * R * k), (0, 0, 0, 0))
-    d = ImageDraw.Draw(big)
-    c = R * k
-    box = [c - r * k, c - r * k, c + r * k, c + r * k]
-    if fill_alpha > 0:
-        d.ellipse(box, fill=color + (int(fill_alpha),))
-    if alpha > 0:
-        d.ellipse(box, outline=color + (int(alpha),), width=max(1, int(width * k)))
-    return big.convert("RGBa").resize((2 * R, 2 * R), Image.LANCZOS).convert("RGBA"), R
+# ---- 窓 -----------------------------------------------------------------
+def window_layer(scr, group, done):
+    """Mac風の窓（灰色の3つの丸、タイトル、右に手順 n/4）＋実画面。影込みの RGBA を返す。"""
+    pad = 60
+    lay = Image.new("RGBA", (WIN_W + 2 * pad, WIN_H + 2 * pad), (0, 0, 0, 0))
+    G.draw_shadow(lay, (pad, pad, pad + WIN_W, pad + WIN_H), WIN_R, 1.0, blur=18, dy=10)
+    d = ImageDraw.Draw(lay)
+    x0, y0 = pad, pad
+    d.rounded_rectangle([x0, y0, x0 + WIN_W - 1, y0 + WIN_H - 1], radius=WIN_R,
+                        fill=(255, 255, 255, 255), outline=(190, 198, 193, 255), width=1)
+    d.rounded_rectangle([x0 + 1, y0 + 1, x0 + WIN_W - 2, y0 + TITLE_H + WIN_R], radius=WIN_R - 1,
+                        fill=(236, 239, 237, 255))
+    d.rectangle([x0 + 1, y0 + TITLE_H, x0 + WIN_W - 2, y0 + TITLE_H + WIN_R], fill=(255, 255, 255, 255))
+    d.line([(x0 + 1, y0 + TITLE_H - 1), (x0 + WIN_W - 2, y0 + TITLE_H - 1)], fill=(208, 214, 210, 255))
+    for i in range(3):
+        cx, cy, r = x0 + 20 + i * 20, y0 + TITLE_H // 2, 6
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(196, 202, 198, 255), outline=(170, 177, 173, 255))
+    tf = G.font(15)
+    d.text((x0 + WIN_W / 2, y0 + TITLE_H // 2), "gemini-meter", font=tf, fill=(95, 105, 100, 255), anchor="mm")
+    # 進み具合「手順 n/4」（完了でチェック）
+    label = f"手順 {group + 1}/4"
+    lf = G.font(17)
+    tw = lf.getlength(label)
+    cw = tw + 22 + (22 if done else 0)
+    px1 = x0 + WIN_W - 10
+    px0 = px1 - cw
+    d.rounded_rectangle([px0, y0 + 4, px1, y0 + TITLE_H - 4], radius=(TITLE_H - 8) // 2, fill=(255, 255, 255, 255),
+                        outline=(205, 212, 208, 255))
+    d.text((px0 + 11, y0 + TITLE_H // 2), label, font=lf, fill=G.INK + (255,), anchor="lm")
+    if done:
+        cx, cy = px1 - 17, y0 + TITLE_H // 2
+        d.ellipse([cx - 8, cy - 8, cx + 8, cy + 8], fill=G.CHECK + (255,))
+        d.line([(cx - 4, cy), (cx - 1, cy + 3), (cx + 4, cy - 3)], fill=(255, 255, 255, 255), width=2, joint="curve")
+    scr_rgba = scr.convert("RGBA")
+    mask = Image.new("L", (IMG_W, IMG_H), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, IMG_W - 1, IMG_H - 1], radius=WIN_R - 2, fill=255)
+    ImageDraw.Draw(mask).rectangle([0, 0, IMG_W - 1, WIN_R], fill=255)
+    lay.paste(scr_rgba, (x0 + BORDER, y0 + TITLE_H), mask)
+    return lay, pad
 
 
-def text_layer(size, items):
-    layer = Image.new("RGBA", size, (0, 0, 0, 0))
-    for text, fnt, color, xy in items:
-        mask = Image.new("L", size, 0)
-        ImageDraw.Draw(mask).text(xy, text, font=fnt, fill=255, anchor="mm")
-        solid = Image.new("RGBA", size, color + (255,))
-        solid.putalpha(mask)
-        layer.alpha_composite(solid)
-    return layer
+# ---- タイトル（チェックリスト） -----------------------------------------
+HEAD = ["Chromeへの", "導入は4ステップ"]
+CARD_W, CARD_H, CARD_GAP = 500, 72, 16
 
 
-def fit_font(path, size, text, max_w, min_size=14):
-    while size > min_size:
-        fnt = font(path, size)
-        if fnt.getlength(text) <= max_w:
-            return fnt
-        size -= 1
-    fnt = font(path, min_size)
-    assert fnt.getlength(text) <= max_w, f"caption too long: {text}"
-    return fnt
+def title_parts():
+    parts = []
+    head_h = 2 * 64 * 1.25
+    y = H / 2 - head_h / 2 - 20
+    sp, pad, pw, ph = G.brand_pill()
+    parts.append(("pill", sp, 72 - pad, y - ph - 24 - pad))
+    for line in HEAD:
+        s = G.text_sprite(line, 64, G.INK, True)
+        parts.append((line, s, 70, y + 40 - s.height / 2))
+        y += 80
+    s = G.text_sprite("Chrome拡張・数値はすべて推定値", 26, G.SUB, False)
+    parts.append(("sub", s, 70, y + 22 - s.height / 2))
+    head_right = 72 + max(G.text_width(t, 64) for t in HEAD)
+    cx0 = W - 56 - CARD_W
+    assert cx0 - head_right >= 32, "見出しとカードが近い"
+    total = 4 * CARD_H + 3 * CARD_GAP
+    cy0 = H / 2 - total / 2 - 20
+    for i, text in enumerate(STEPS):
+        sh, spad = G.shadow_sprite(CARD_W, CARD_H, 16, blur=10)
+        card = Image.new("RGBA", sh.size, (0, 0, 0, 0))
+        card.alpha_composite(sh, (0, 5))
+        dd = ImageDraw.Draw(card)
+        dd.rounded_rectangle([spad, spad, spad + CARD_W - 1, spad + CARD_H - 1], radius=16, fill=(255, 255, 255, 255))
+        ccx, ccy = spad + 24 + 16, spad + CARD_H / 2
+        dd.ellipse([ccx - 16, ccy - 16, ccx + 16, ccy + 16], fill=(232, 238, 234, 255))
+        dd.text((ccx, ccy), str(i + 1), font=G.font(20), fill=G.INK + (255,), anchor="mm")
+        ts = G.text_sprite(text, 30, G.INK, True)
+        assert ts.width < CARD_W - 96, f"カードの文字が長い: {text}"
+        card.alpha_composite(ts, (spad + 72 - 2, int(spad + (CARD_H - ts.height) / 2)))
+        parts.append((f"card{i}", card, cx0 - spad, cy0 + i * (CARD_H + CARD_GAP) - spad))
+    return parts
 
 
-def make_caption(sc):
-    main_f = fit_font(FONT_B, 26, sc["main"], W - 48)
-    sub_f = fit_font(FONT_R, 16, sc["sub"], W - 48)
-    return text_layer((W, CAP_H), [
-        (sc["main"], main_f, (255, 255, 255), (W / 2, 27)),
-        (sc["sub"], sub_f, (189, 193, 198), (W / 2, 57)),
-    ])
+TITLE = None
+ENTRY_DELAYS = [0.0, 0.04, 0.08, 0.12, 0.08, 0.12, 0.16, 0.20]
 
 
-def make_steps(active_group):
-    fb = font(FONT_B, 16)
-    widths = [fb.getlength(t) + 30 for t in GROUPS]
-    gap = 10
-    total = sum(widths) + gap * (len(widths) - 1)
-    assert total <= W - 24, "step pills do not fit"
-    im = Image.new("RGB", (W, TOP), (255, 255, 255))
-    d = ImageDraw.Draw(im)
-    d.line([(0, TOP - 1), (W, TOP - 1)], fill=(218, 220, 224))
-    x = (W - total) / 2
-    for i, (t, w) in enumerate(zip(GROUPS, widths)):
-        if i == active_group:
-            bg, fg = ACCENT, (255, 255, 255)
-        elif i < active_group:
-            bg, fg = (232, 240, 254), ACCENT
-        else:
-            bg, fg = (241, 243, 244), (95, 99, 104)
-        d.rounded_rectangle([x, 10, x + w, TOP - 10], radius=(TOP - 20) // 2, fill=bg)
-        d.text((x + w / 2, TOP / 2), t, font=fb, fill=fg, anchor="mm")
-        x += w + gap
-    return im
+def draw_title(canvas, t):
+    """1コマ目は完成状態。窓が入る直前（0.32秒）にまとめて消える。
+    消え終わりと窓の入りの間を1コマ以内にし、背景だけの間（ちらつきに見える）を作らない。"""
+    u = G.EASE_IN(G.prog(t, T_TITLE / FPS - 0.36, 0.32))
+    for name, sp, x, y in TITLE:
+        G.blit(canvas, sp, x, y + (12 * u if name.startswith("card") else 0), 1 - u)
 
 
-# ---- 準備 ---------------------------------------------------------------
-for d_ in (FRAMES, CHECK):
-    shutil.rmtree(d_, ignore_errors=True)
-    d_.mkdir(parents=True, exist_ok=True)
-
-IMGS = [load_shot(sc["shot"]) for sc in SCENES]
-POINTER, PTR_PAD = make_pointer()
-POINTER_FLIP = ImageOps.mirror(POINTER)
-PTR_FLIP_TIP = POINTER.width - PTR_PAD
-CAPTIONS = [make_caption(sc) for sc in SCENES]
-STEPS = [make_steps(g) for g in range(len(GROUPS))]
-DIP = Image.new("RGB", (IMG_W, IMG_H), DIP_C)
+def draw_title_entry(canvas, tl):
+    for (name, sp, x, y), dl in zip(TITLE, ENTRY_DELAYS):
+        a, dy = G.enter(tl, dl, 0.28, 12)
+        G.blit(canvas, sp, x, y + dy, a)
 
 
+# ---- 描画 ---------------------------------------------------------------
 def pointer_sprite(px):
     if px > W - 40:
         return POINTER_FLIP, PTR_FLIP_TIP, PTR_PAD
     return POINTER, PTR_PAD, PTR_PAD
 
 
-def render(fr):
-    old, new, a = scene_state(fr)
-    canvas = Image.new("RGBA", (W, H), BG + (255,))
-
-    # 実画面（全体を縮小表示。フェードは白経由で二重像を作らない）
-    scr = IMGS[new]
-    if old is not None and a < 1:
-        if a < 0.5:
-            scr = Image.blend(IMGS[old], DIP, ease(a * 2))
-        else:
-            scr = Image.blend(DIP, scr, ease(a * 2 - 1))
-    # Mac風ウィンドウフレーム
-    fd = ImageDraw.Draw(canvas)
-    fd.rounded_rectangle([WIN_X, WIN_Y, WIN_X + WIN_W, WIN_Y + WIN_H],
-                         radius=WIN_R, fill=(255, 255, 255, 255),
-                         outline=(160, 160, 165, 255), width=2)
-    fd.rounded_rectangle([WIN_X, WIN_Y, WIN_X + WIN_W, WIN_Y + TITLE_H + WIN_R],
-                         radius=WIN_R, fill=(236, 236, 238, 255))
-    fd.rectangle([WIN_X, WIN_Y + TITLE_H, WIN_X + WIN_W, WIN_Y + TITLE_H + WIN_R],
-                 fill=(255, 255, 255, 255))
-    fd.line([(WIN_X, WIN_Y + TITLE_H), (WIN_X + WIN_W, WIN_Y + TITLE_H)],
-            fill=(205, 205, 210, 255), width=1)
-    for i, c in enumerate([(255, 95, 87), (254, 188, 46), (40, 200, 64)]):
-        cx, cy, r = WIN_X + 22 + i * 22, WIN_Y + TITLE_H // 2, 6
-        fd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=c + (255,),
-                   outline=(0, 0, 0, 40), width=1)
-    tf = font(FONT_B, 14)
-    fd.text((W / 2, WIN_Y + TITLE_H // 2), "gemini-meter", font=tf,
-            fill=(90, 90, 95, 255), anchor="mm")
-    # 実画面は下角を丸くマスクして貼る
-    scr_rgba = scr.convert("RGBA")
-    mask = Image.new("L", (IMG_W, IMG_H), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, IMG_W, IMG_H], radius=WIN_R, fill=255)
-    ImageDraw.Draw(mask).rectangle([0, 0, IMG_W, WIN_R], fill=255)
-    scr_rgba.putalpha(mask)
-    canvas.alpha_composite(scr_rgba, (X_OFF, Y_OFF))
-
-    # ステップ帯
-    g_old = SCENES[old]["group"] if old is not None else SCENES[new]["group"]
-    g_new = SCENES[new]["group"]
-    band = Image.blend(STEPS[g_old], STEPS[g_new], a) if old is not None and a < 1 \
-        else STEPS[g_new]
-    canvas.paste(band.convert("RGBA"), (0, 0))
-
-    # キャプション
-    if old is not None and a < 1:
-        k_old = 1 - ease(min(1.0, a * 2))
-        k_new = ease((a - 0.3) / 0.7)
-        if k_old > 0:
-            composite(canvas, with_alpha(CAPTIONS[old], k_old), 0, CAP_Y)
-        if k_new > 0:
-            composite(canvas, with_alpha(CAPTIONS[new], k_new),
-                      0, CAP_Y + int(round((1 - k_new) * 14)))
-    else:
-        composite(canvas, CAPTIONS[new], 0, CAP_Y)
-
-    # 波紋・リング
-    for kind, f0, f1, pos in EFFECTS:
-        if not (f0 <= fr < f1):
-            continue
-        u = (fr - f0) / (f1 - f0)
-        if kind == "ripple":
-            e = ease_out(u)
-            patch, R = circle_patch(8 + 30 * e, 4, ACCENT, 230 * (1 - u), 90 * (1 - e))
-        else:
-            fade = min(1.0, (fr - f0) / 4, (f1 - fr) / 4)
-            r = 24 + 3 * math.sin(2 * math.pi * (fr - f0) / 12)
-            patch, R = circle_patch(r, 4, RING_C, 255 * fade, 40 * fade)
-        composite(canvas, patch, int(round(pos[0])) - R, int(round(pos[1])) - R)
-
-    # ポインター（先端 = pointer_at）。小数位置も描画して段差をなくす
+def draw_pointer(canvas, fr, k):
     px, py = pointer_at(fr)
+    press = 1.0
+    for kind, f0, f1, pos in EFFECTS:
+        if kind == "click" and 0 <= (fr - f0) / FPS < 0.24:
+            press = 1 - 0.10 * (1 - abs((fr - f0) / FPS - 0.12) / 0.12)
     spr, tx, ty = pointer_sprite(px)
+    if press < 0.999:
+        sw, sh = max(1, round(spr.width * press)), max(1, round(spr.height * press))
+        spr = spr.resize((sw, sh), Image.LANCZOS)
+        tx, ty = tx * press, ty * press
     ix, iy = math.floor(px), math.floor(py)
     fx, fy = px - ix, py - iy
     if fx > 0.01 or fy > 0.01:
-        spr = spr.transform(spr.size, Image.AFFINE, (1, 0, -fx, 0, 1, -fy),
-                            resample=Image.BILINEAR)
-    composite(canvas, spr, ix - tx, iy - ty)
-    return canvas
+        spr = spr.transform(spr.size, Image.AFFINE, (1, 0, -fx, 0, 1, -fy), resample=Image.BILINEAR)
+    G.blit(canvas, spr, ix - round(tx), iy - round(ty), k)
 
 
-# ---- assert ------------------------------------------------------------
-for kind, fc, si, pos, name in TARGETS:
-    old, new, a = scene_state(fc)
-    assert old is None and new == si, f"{name}: target frame inside transition"
-    assert dist(pointer_at(fc), pos) < 0.01, f"{name}: pointer != target"
-    assert 8 <= pos[0] <= W - 8 and TOP + 4 <= pos[1] <= CAP_Y - 4, f"{name}: off screen"
+def render(fr):
+    t = fr / FPS
+    canvas = G.new_canvas(W, H)
+    if fr < T_TITLE:
+        draw_title(canvas, t)
+    elif fr < OUTRO_START + 5:
+        old, new, a = scene_state(fr)
+        scr = IMGS[new] if old is None else Image.blend(IMGS[old], IMGS[new], a)
+        done = fr >= DONE_FRAME
+        lay, pad = window_layer(scr, SCENES[new]["group"], done)
+        win_a, dy = G.enter(t, T_TITLE / FPS, WIN_IN / FPS, 16)
+        fade = 1 - G.ENTER(G.prog(fr, OUTRO_START, 5))
+        G.blit(canvas, lay, WIN_X - pad, WIN_Y - pad + dy, win_a * fade)
+        # 輪
+        for kind, f0, f1, pos in EFFECTS:
+            if not (f0 <= fr < f1):
+                continue
+            if kind == "click":
+                u = (fr - f0) / FPS / 0.3
+                if u < 1:
+                    e = G.EASE_OUT(u)
+                    G.draw_ring(canvas, pos[0], pos[1], 12 + 16 * e, 2, G.INK, 200 * (1 - e))
+            else:
+                fade_r = min(1.0, (fr - f0) / 4, (f1 - fr) / 4)
+                diam = 44 + 4 * math.sin(2 * math.pi * (fr - f0) / 14)
+                G.draw_ring(canvas, pos[0], pos[1], diam, 3, G.INK, 150 * fade_r)
+        draw_pointer(canvas, fr, G.ENTER(G.prog(fr, T_TITLE + 4, 6)) * fade)
+    if fr >= OUTRO_START:
+        G.draw_outro(canvas, (fr - OUTRO_START) / FPS, OUTRO / FPS, compact=True)
+    if fr >= TOTAL - 13:
+        draw_title_entry(canvas, (fr - (TOTAL - 13)) / FPS)
+    CAPTIONS.draw(canvas, t)
+    return canvas.convert("RGB")
 
-pts = [pointer_at(i) for i in range(TOTAL + 1)]
-steps_px = [dist(pts[i], pts[i + 1]) for i in range(TOTAL)]
-max_step = max(steps_px)
-assert max_step <= 34, f"pointer jump {max_step:.1f}px at {steps_px.index(max_step)}"
-assert dist(pts[0], pts[TOTAL]) < 1e-6, "pointer loop seam mismatch"
-for i, (px, py) in enumerate(pts):
-    spr, tx, ty = pointer_sprite(px)
-    x0 = int(round(px)) - tx
-    assert 0 <= x0 and x0 + spr.width <= W, f"pointer cut off frame {i}"
 
-first = render(0).convert("RGB")
-seam = render(TOTAL).convert("RGB")
-import numpy as np
-sd = np.abs(np.asarray(first, dtype=np.int16) - np.asarray(seam, dtype=np.int16))
-assert sd.max() <= 2 and sd.mean() < 0.01, f"loop seam max {sd.max()} mean {sd.mean():.4f}"
-assert TOTAL / FPS <= MAX_SEC, f"too long {TOTAL / FPS:.1f}s"
+def main():
+    global IMGS, POINTER, PTR_PAD, POINTER_FLIP, PTR_FLIP_TIP, TITLE
+    CHECK.mkdir(parents=True, exist_ok=True)
+    for p in CHECK.glob("*.png"):
+        p.unlink()
+    IMGS = [load_shot(sc["shot"]) for sc in SCENES]
+    POINTER, PTR_PAD = make_pointer()
+    POINTER_FLIP = ImageOps.mirror(POINTER)
+    PTR_FLIP_TIP = POINTER.width - PTR_PAD
+    TITLE = title_parts()
 
-# ---- フレーム書き出し ---------------------------------------------------
-check_at = {}
-for k, (kind, fc, si, pos, name) in enumerate(TARGETS):
-    check_at[fc] = f"target_{k:02d}_s{si}_{name}.png"
-for si in range(1, N_SC):
-    check_at[STARTS[si] - 1] = f"bound_{si - 1}to{si}_before.png"
-    check_at[STARTS[si]] = f"bound_{si - 1}to{si}_after.png"
-    if SCENES[si]["enter"] == "fade":
-        check_at[STARTS[si] + XF // 2] = f"bound_{si - 1}to{si}_mid.png"
-check_at[0] = "seam_first.png"
-check_at[TOTAL - 1] = "seam_last.png"
-check_at[LOOP_START + LOOP_XF // 2] = "bound_loop_mid.png"
+    # ---- assert ----
+    rows = []
+    for kind, fc, si, pos, name in TARGETS:
+        old, new, a = scene_state(fc)
+        assert old is None and new == si, f"{name}: target frame inside transition"
+        p = pointer_at(fc)
+        assert dist(p, pos) < 0.01, f"{name}: pointer != target"
+        assert WIN_X + 8 <= pos[0] <= WIN_X + WIN_W - 8 and Y_OFF + 4 <= pos[1] <= WIN_Y + WIN_H - 4, f"{name}: off window"
+        sx, sy = next(a_[2] for a_ in SCENES[si]["actions"] if a_[1] == name)
+        rows.append(f"{kind:5s} {name:8s} src=({sx},{sy}) t={fc / FPS:6.2f}s frame={fc:3d} "
+                    f"center=({pos[0]:7.2f},{pos[1]:7.2f}) tip=({p[0]:7.2f},{p[1]:7.2f}) "
+                    f"delta=({p[0] - pos[0]:.2f},{p[1] - pos[1]:.2f})")
+    pts = [pointer_at(i) for i in range(TOTAL)]
+    steps_px = [dist(pts[i], pts[i + 1]) for i in range(TOTAL - 1)]
+    max_step = max(steps_px)
+    assert max_step <= 34, f"pointer jump {max_step:.1f}px"
+    for label, d, sec, v in SPEEDS:
+        if sec > MOVE_MIN + 1e-9 and sec < MOVE_MAX - 1e-9:
+            assert abs(v / PTR_SPEED - 1) < 0.1, f"{label}: speed {v:.0f}"
+    G.update_targets(f"install-chrome (1160x720, {FPS}fps)",
+                     ["# real-shots2 の実測(1920x1080) -> to_canvas()。クリック/輪のコマでカーソル先端と比較",
+                      f"# S={S:.5f} X_OFF={X_OFF} Y_OFF={Y_OFF} CROP_TOP={CROP_TOP}"] + rows)
+    for r in rows:
+        print(" ", r)
 
-groups = []
-prev = None
-rendered = {}
-for i in range(TOTAL):
-    im = render(i).convert("RGB")
-    if i in check_at:
-        im.save(CHECK / check_at[i])
-        rendered[i] = im
-    arr = np.asarray(im)
-    if prev is not None and np.array_equal(arr, prev):
-        groups[-1][1] += 1
-        continue
-    path = FRAMES / f"f{len(groups):05d}.png"
-    im.save(path, compress_level=1)
-    groups.append([path, 1])
-    prev = arr
-assert sum(n for _, n in groups) == TOTAL
+    first = render(0)
+    seam = render(TOTAL - 1)
+    sd = np.abs(np.asarray(first, dtype=np.int16) - np.asarray(seam, dtype=np.int16))
+    assert sd.max() <= 2, f"loop seam max {sd.max()}"
 
-# コンタクトシート: 各場面のクリック/リング瞬間
-tiles = []
-for kind, fc, si, pos, name in TARGETS:
-    im = rendered[fc].resize((580, 360), Image.LANCZOS)
-    d = ImageDraw.Draw(im)
-    label = f"s{si} {name} {fc / FPS:.1f}s"
-    d.rectangle([0, 0, 8 + font(FONT_B, 17).getlength(label), 26], fill=(32, 33, 36))
-    d.text((6, 4), label, font=font(FONT_B, 17), fill=(255, 255, 255))
-    tiles.append(im)
-cols = 3
-rows = math.ceil(len(tiles) / cols)
-sheet = Image.new("RGB", (cols * 580, rows * 360), (255, 255, 255))
-for i, t in enumerate(tiles):
-    sheet.paste(t, ((i % cols) * 580, (i // cols) * 360))
-sheet.save(CONTACT)
+    check_at = {0: "seam_first", TOTAL - 1: "seam_last", OUTRO_START + 30: "outro"}
+    for k, (kind, fc, si, pos, name) in enumerate(TARGETS):
+        check_at[fc] = f"target_{k:02d}_s{si}_{name}"
+        check_at[fc + 2] = f"target_{k:02d}_s{si}_{name}_after"
+    for si in range(1, N_SC):
+        check_at[STARTS[si] - 1] = f"bound_{si - 1}to{si}_before"
+        check_at[STARTS[si]] = f"bound_{si - 1}to{si}_after"
+    sink = G.FrameSink(WORK / "out")
+    for i in range(TOTAL):
+        im = render(i)
+        if i in check_at:
+            im.save(CHECK / f"{i:04d}_{check_at[i]}.png")
+        sink.add(im)
+    info = G.write_gif(sink, OUT, keep_colors=[G.INK, G.SUB, G.WHITE, G.CHECK, G.PRODUCT])
+    print(f"duration    : {TOTAL / FPS:.2f}s ({TOTAL} frames), title {T_TITLE / FPS:.2f}s, "
+          f"outro {OUTRO / FPS:.2f}s from {OUTRO_START / FPS:.2f}s")
+    print(f"window      : {WIN_W}x{WIN_H} at ({WIN_X},{WIN_Y}), screen {IMG_W}x{IMG_H} scale {S:.4f}")
+    print("scene starts: " + ", ".join(f"{s / FPS:.2f}s" for s in STARTS))
+    print("captions    : " + " | ".join(f"{a:.2f}-{b:.2f} {c}" for a, b, c in CAPTIONS.items))
+    print(f"max pointer step: {max_step:.1f}px/frame, loop seam diff max {int(sd.max())}")
+    for label, d, sec, v in SPEEDS:
+        print(f"  {label:14s} dist={d:6.0f}px  time={sec:.2f}s  speed={v:.0f}px/s")
 
-lst = WORK / "frames.ffconcat"
-with open(lst, "w") as fh:
-    fh.write("ffconcat version 1.0\n")
-    for path, n in groups:
-        fh.write(f"file '{path}'\nduration {n / FPS:.6f}\n")
-final_delay = groups[-1][1] * 100 // FPS
 
-# ---- GIF 生成 -----------------------------------------------------------
-palette = WORK / "palette.png"
-chosen = None
-attempts = []
-for q in LADDER:
-    tmp = WORK / f"out_c{q['colors']}_b{q['bayer']}.gif"
-    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
-         "-vf", f"palettegen=max_colors={q['colors']}:stats_mode=full", str(palette)])
-    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
-         "-i", str(palette),
-         "-lavfi", f"[0:v][1:v]paletteuse=dither=bayer:bayer_scale={q['bayer']}:diff_mode=rectangle",
-         "-fps_mode", "passthrough", "-loop", "0", "-final_delay", str(final_delay), str(tmp)])
-    size = tmp.stat().st_size
-    attempts.append((size, tmp, q))
-    print(f"  try colors={q['colors']} bayer={q['bayer']}: {size / 1048576:.2f} MB")
-    if size <= SIZE_SOFT:
-        chosen = (size, tmp, q)
-        break
-if chosen is None:
-    chosen = min(attempts, key=lambda t: t[0])
-    assert chosen[0] <= SIZE_SOFT, f"GIF too large: {chosen[0] / 1048576:.2f} MB"
-shutil.copyfile(chosen[1], OUT)
-
-probe = json.loads(run([
-    "ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
-    "-show_entries", "stream=width,height,nb_read_frames,r_frame_rate:format=duration,size",
-    "-of", "json", str(OUT)]))
-st, fmt = probe["streams"][0], probe["format"]
-assert (st["width"], st["height"]) == (W, H)
-
-print(f"output      : {OUT}")
-print(f"contact     : {CONTACT}")
-print(f"size        : {int(fmt['size']) / 1048576:.2f} MB "
-      f"(colors={chosen[2]['colors']}, bayer={chosen[2]['bayer']})")
-print(f"dimensions  : {st['width']}x{st['height']}  scale={S:.4f} "
-      f"screen={IMG_W}x{IMG_H} at ({X_OFF},{Y_OFF})")
-print(f"duration    : {TOTAL / FPS:.2f}s logical / {float(fmt['duration']):.2f}s ffprobe")
-print(f"fps         : {FPS} logical, {TOTAL} frames ({len(groups)} unique)")
-print("scene starts: " + ", ".join(f"{s / FPS:.2f}s" for s in STARTS))
-print(f"max pointer step: {max_step:.1f}px/frame, loop seam diff max {int(sd.max())}")
-print("pointer speeds (avg px/s):")
-for label, d, sec, v in SPEEDS:
-    print(f"  {label:14s} dist={d:6.0f}px  time={sec:.2f}s  speed={v:.0f}px/s")
-print(f"check frames: {CHECK}")
+if __name__ == "__main__":
+    main()

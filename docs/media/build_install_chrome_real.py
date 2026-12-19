@@ -43,11 +43,16 @@ SCR_H = H - TOP - CAP_H     # 596
 CAP_Y = TOP + SCR_H
 CROP_TOP = 38               # OSトップパネル（時刻・通知）を切り落とす
 SRC_W, SRC_H = 1920, 1080 - CROP_TOP
+# Mac風ウィンドウフレーム（演出。実画面はLinuxのまま）
+WIN_X, WIN_Y = 24, SCR_Y + 6
+WIN_W, WIN_H = W - 48, SCR_H - 12
+TITLE_H = 30
+WIN_R = 12
 # 全画面が歪まず全体入る等倍率。パン・ズーム・部分切り取りはしない。
-S = min(W / SRC_W, SCR_H / SRC_H)
+S = min((WIN_W - 4) / SRC_W, (WIN_H - TITLE_H - 4) / SRC_H)
 IMG_W, IMG_H = round(SRC_W * S), round(SRC_H * S)
-X_OFF = (W - IMG_W) // 2
-Y_OFF = SCR_Y + (SCR_H - IMG_H) // 2
+X_OFF = WIN_X + (WIN_W - IMG_W) // 2
+Y_OFF = WIN_Y + TITLE_H + (WIN_H - TITLE_H - IMG_H) // 2
 
 
 def to_canvas(x, y):
@@ -62,9 +67,9 @@ CLICK_HOLD = 12             # クリック後の静止（波紋が見える）
 RING_HOLD = 18
 TAIL = 8                    # 場面末尾の静止
 END_HOLD = 14
-LOOP_XF = 20                # ループ継ぎ目のフェード＋ポインター帰還
-PTR_SPEED = 400.0           # ポインター平均速度 px/s（全場面共通の1式）
-MOVE_MIN, MOVE_MAX = 0.45, 2.10   # 秒。遠距離でだらだらしない上限
+LOOP_XF = 15                # ループ継ぎ目のフェード＋ポインター帰還
+PTR_SPEED = 600.0           # ポインター平均速度 px/s（全場面共通の1式）
+MOVE_MIN, MOVE_MAX = 0.32, 2.10   # 秒。遠距離でだらだらしない上限
 MAX_SEC = 36.0
 SIZE_SOFT = 15 * 1024 * 1024
 LADDER = [dict(colors=256, bayer=3), dict(colors=256, bayer=4),
@@ -154,6 +159,24 @@ def ease(u):
 def ease_out(u):
     u = min(max(u, 0.0), 1.0)
     return 1 - (1 - u) ** 3
+
+
+def ease_move(u):
+    """ポインター移動用: 加速25%・等速50%・減速25%の台形速度プロファイル。
+
+    速度は smoothstep ランプで連続に立ち上がり/立ち下がるため、
+    フレーム間移動量の段差（カクつき）が出ない。ピーク速度は平均の
+    1/(1-0.25)=1.33倍で、smoothstep単体（1.5倍）より低く抑えられる。
+    """
+    u = min(max(u, 0.0), 1.0)
+    a = 0.25
+    if u < a:
+        t = u / a
+        return a * (t ** 3 - 0.5 * t ** 4) / (1 - a)
+    if u > 1 - a:
+        t = (1 - u) / a
+        return 1 - a * (t ** 3 - 0.5 * t ** 4) / (1 - a)
+    return (0.5 * a + (u - a)) / (1 - a)
 
 
 def lerp(a, b, u):
@@ -252,7 +275,7 @@ def pointer_at(fr):
             p = b
             continue
         if fr >= f0:
-            return lerp(a, b, ease((fr - f0) / (f1 - f0)))
+            return lerp(a, b, ease_move((fr - f0) / (f1 - f0)))
         break
     return p
 
@@ -277,7 +300,7 @@ def make_pointer():
     big = Image.new("RGBA", (size[0] * k, size[1] * k), (0, 0, 0, 0))
     d = ImageDraw.Draw(big)
     d.polygon([((x * sc + pad) * k, (y * sc + pad) * k) for x, y in pts],
-              fill=(255, 255, 255, 255), outline=(20, 20, 20, 255), width=6)
+              fill=(0, 0, 0, 255), outline=(255, 255, 255, 255), width=7)
     spr = big.convert("RGBa").resize(size, Image.LANCZOS).convert("RGBA")
     shadow = Image.new("RGBA", size, (0, 0, 0, 0))
     shadow.putalpha(spr.getchannel("A").point(lambda v: int(v * 0.35))
@@ -387,7 +410,31 @@ def render(fr):
             scr = Image.blend(IMGS[old], DIP, ease(a * 2))
         else:
             scr = Image.blend(DIP, scr, ease(a * 2 - 1))
-    canvas.paste(scr.convert("RGBA"), (X_OFF, Y_OFF))
+    # Mac風ウィンドウフレーム
+    fd = ImageDraw.Draw(canvas)
+    fd.rounded_rectangle([WIN_X, WIN_Y, WIN_X + WIN_W, WIN_Y + WIN_H],
+                         radius=WIN_R, fill=(255, 255, 255, 255),
+                         outline=(160, 160, 165, 255), width=2)
+    fd.rounded_rectangle([WIN_X, WIN_Y, WIN_X + WIN_W, WIN_Y + TITLE_H + WIN_R],
+                         radius=WIN_R, fill=(236, 236, 238, 255))
+    fd.rectangle([WIN_X, WIN_Y + TITLE_H, WIN_X + WIN_W, WIN_Y + TITLE_H + WIN_R],
+                 fill=(255, 255, 255, 255))
+    fd.line([(WIN_X, WIN_Y + TITLE_H), (WIN_X + WIN_W, WIN_Y + TITLE_H)],
+            fill=(205, 205, 210, 255), width=1)
+    for i, c in enumerate([(255, 95, 87), (254, 188, 46), (40, 200, 64)]):
+        cx, cy, r = WIN_X + 22 + i * 22, WIN_Y + TITLE_H // 2, 6
+        fd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=c + (255,),
+                   outline=(0, 0, 0, 40), width=1)
+    tf = font(FONT_B, 14)
+    fd.text((W / 2, WIN_Y + TITLE_H // 2), "gemini-meter", font=tf,
+            fill=(90, 90, 95, 255), anchor="mm")
+    # 実画面は下角を丸くマスクして貼る
+    scr_rgba = scr.convert("RGBA")
+    mask = Image.new("L", (IMG_W, IMG_H), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, IMG_W, IMG_H], radius=WIN_R, fill=255)
+    ImageDraw.Draw(mask).rectangle([0, 0, IMG_W, WIN_R], fill=255)
+    scr_rgba.putalpha(mask)
+    canvas.alpha_composite(scr_rgba, (X_OFF, Y_OFF))
 
     # ステップ帯
     g_old = SCENES[old]["group"] if old is not None else SCENES[new]["group"]
@@ -422,10 +469,15 @@ def render(fr):
             patch, R = circle_patch(r, 4, RING_C, 255 * fade, 40 * fade)
         composite(canvas, patch, int(round(pos[0])) - R, int(round(pos[1])) - R)
 
-    # ポインター（先端 = pointer_at）
+    # ポインター（先端 = pointer_at）。小数位置も描画して段差をなくす
     px, py = pointer_at(fr)
     spr, tx, ty = pointer_sprite(px)
-    composite(canvas, spr, int(round(px)) - tx, int(round(py)) - ty)
+    ix, iy = math.floor(px), math.floor(py)
+    fx, fy = px - ix, py - iy
+    if fx > 0.01 or fy > 0.01:
+        spr = spr.transform(spr.size, Image.AFFINE, (1, 0, -fx, 0, 1, -fy),
+                            resample=Image.BILINEAR)
+    composite(canvas, spr, ix - tx, iy - ty)
     return canvas
 
 
@@ -439,7 +491,7 @@ for kind, fc, si, pos, name in TARGETS:
 pts = [pointer_at(i) for i in range(TOTAL + 1)]
 steps_px = [dist(pts[i], pts[i + 1]) for i in range(TOTAL)]
 max_step = max(steps_px)
-assert max_step <= 30, f"pointer jump {max_step:.1f}px at {steps_px.index(max_step)}"
+assert max_step <= 34, f"pointer jump {max_step:.1f}px at {steps_px.index(max_step)}"
 assert dist(pts[0], pts[TOTAL]) < 1e-6, "pointer loop seam mismatch"
 for i, (px, py) in enumerate(pts):
     spr, tx, ty = pointer_sprite(px)

@@ -188,13 +188,13 @@ describe('estimator.js (仕様 1.4 T1〜T21 & X-2)', () => {
 
 describe('detect.js モデル・思考レベルのキーワード判定 (仕様 2.2)', () => {
   it('優先順位とフォールバック', () => {
-    assert.deepEqual(GM_DETECT.parseModelAndThink('2.5 Flash-Lite', ''), { model: 'lite', think: 'unk' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Pro', ''), { model: 'pro', think: 'std' }); // 指摘4: pro不明→std
-    assert.deepEqual(GM_DETECT.parseModelAndThink('高速（Flash）', ''), { model: 'flash', think: 'off' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Flash 思考モード', ''), { model: 'flash', think: 'std' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Pro', 'Deep Think'), { model: 'pro', think: 'high' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Flash', 'Deep Research'), { model: 'flash', think: 'research' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('じっくり考える', ''), { model: 'unk', think: 'high' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('', ''), { model: 'unk', think: 'unk' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('2.5 Flash-Lite', ''), { model: 'lite', think: 'unk', label: '2.5 Flash-Lite', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Pro', ''), { model: 'pro', think: 'std', label: 'Gemini 2.5 Pro', via: 'default' }); // 指摘4: pro不明→std
+    assert.deepEqual(GM_DETECT.parseModelAndThink('高速（Flash）', ''), { model: 'flash', think: 'off', label: '高速（Flash）', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Flash 思考モード', ''), { model: 'flash', think: 'std', label: 'Flash 思考モード', via: 'keyword' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Pro', 'Deep Think'), { model: 'pro', think: 'high', label: 'Pro', via: 'tool' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Flash', 'Deep Research'), { model: 'flash', think: 'research', label: 'Flash', via: 'tool' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('じっくり考える', ''), { model: 'unk', think: 'high', label: 'じっくり考える', via: 'keyword' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('', ''), { model: 'unk', think: 'unk', label: '', via: 'default' });
   });
 });

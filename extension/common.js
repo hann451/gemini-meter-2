@@ -72,7 +72,7 @@ var GM = {
       lo += d.lo || 0;
       hi += d.hi || 0;
       h += d.h || 0;
-      modelUnk += (Array.isArray(d.qm) ? (d.qm[0] || 0) : 0);
+      modelUnk += Math.max(0, (Array.isArray(d.qm) ? (d.qm[0] || 0) : 0) - (d.man || 0)); // 手動記録はモデル不明に数えない
     }
     return { c, w, lo, hi, h, modelUnk, modelUnkRate: c > 0 ? modelUnk / c : 0 };
   },

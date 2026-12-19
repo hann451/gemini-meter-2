@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini電力メーター
 // @namespace    https://gemini.google.com/
-// @version      2.4.0.1
+// @version      2.5.0
 // @description  Geminiに質問するたびに消費電力の推定値を自動で記録します。質問の本文は保存も送信もしません。
 // @match        https://gemini.google.com/*
 // @run-at       document-idle
@@ -16,7 +16,7 @@
 (function (US) {
   'use strict';
 
-  const CLIENT_VERSION = '2.4.0.1-ios';
+  const CLIENT_VERSION = '2.5.0-ios';
   const STORAGE_KEY = 'gemini_power_meter_v2';
   const BASE_MWH = 241; // Flash・思考なし・入力60字・出力500字の e1 代表値（0.24Wh 基準）
 
@@ -226,7 +226,7 @@
         if (d) {
           lo += d.lo || 0;
           hi += d.hi || 0;
-          modelUnk += (Array.isArray(d.qm) ? (d.qm[0] || 0) : 0);
+          modelUnk += Math.max(0, (Array.isArray(d.qm) ? (d.qm[0] || 0) : 0) - (d.man || 0)); // 手動記録はモデル不明に数えない
         }
       }
       return { c, w, lo, hi, h, modelUnk, modelUnkRate: c > 0 ? modelUnk / c : 0 };
@@ -327,8 +327,43 @@
     };
   }
 
+  // スマホ換算を言葉で丸める（設計書§3）。ratio = Wh / 15Wh
+  function phoneWords(ratio) {
+    if (!(ratio > 0) || ratio < 0.1) return '1割未満';
+    if (ratio < 0.35) return '4分の1ほど';
+    if (ratio < 0.65) return '半分ほど';
+    if (ratio < 1.3) return '1回分ほど';
+    return '約' + Math.round(ratio) + '回分';
+  }
+
+  // 幅（loWh〜hiWh）で換算する。代表値は呼び出し側が別に表示する
+  function homeRange(loWh, hiWh, rate) {
+    const lo = Math.max(0, loWh || 0);
+    const hi = Math.max(lo, hiWh || 0);
+    return {
+      phoneLo: phoneWords(lo / HOME.phone),
+      phoneHi: phoneWords(hi / HOME.phone),
+      yenLo: homeOf(lo, rate).yen,
+      yenHi: homeOf(hi, rate).yen,
+      wide: lo > 0 && hi / lo >= 10
+    };
+  }
+
   function multFromMwh(mWh) {
     return mWh > 0 ? mWh / BASE_MWH : 0;
+  }
+
+  function multNum(m) {
+    return m >= 10 ? String(Math.round(m)) : m.toFixed(1);
+  }
+
+  // 倍率の文章表示（設計書§1）。kind: 'mode'（既定）|'unknown'（今日の平均）|'unconsented'
+  function multWords(m, kind) {
+    if (kind === 'unconsented') return 'タップして計測を開始';
+    if (!(m > 0)) return kind === 'unknown' ? '今日の平均 —倍' : '軽い質問なみ';
+    if (kind === 'unknown') return '今日の平均 ' + multNum(m) + '倍';
+    if (m < 1.5) return '軽い質問なみ';
+    return '軽い質問の' + multNum(m) + '倍';
   }
 
   function fmtMult(m) {
@@ -336,14 +371,40 @@
     return m >= 9.95 ? '×' + Math.round(m) : '×' + m.toFixed(1);
   }
 
+  // 表示名（label）があればそのまま出す。「Deep Think」はツール選択時（via==='tool'）だけ。
+  // 思考レベル表記（高・中）は「思考レベル 高」と言い、Deep Think とは呼ばない（設計書§6）
   function modeLabel(mt) {
     if (!mt) return '';
+    if (mt.label) return mt.label;
     const mNames = { lite: 'Lite', flash: 'Flash', pro: 'Pro' };
-    const tNames = { off: '高速', std: '思考', high: 'Deep Think', research: 'Deep Research' };
     const parts = [];
     if (mNames[mt.model]) parts.push(mNames[mt.model]);
-    if (tNames[mt.think]) parts.push(tNames[mt.think]);
+    if (mt.think === 'research') parts.push('Deep Research');
+    else if (mt.think === 'high') parts.push(mt.via === 'tool' ? 'Deep Think' : '思考レベル 高');
+    else if (mt.think === 'std') parts.push(mt.via === 'level' ? '思考レベル 中' : '思考');
+    else if (mt.think === 'off') parts.push('高速');
     return parts.join('・');
+  }
+
+  // feat は明示的に組み立てる。表示名（label）・via を記録・送信データに混ぜない（設計書§6-3）
+  function buildFeat(mt, inChars, files) {
+    return { model: mt ? mt.model : 'unk', think: mt ? mt.think : 'unk', inChars: inChars ?? null, files: files || 0 };
+  }
+
+  // 生成中表示の次の値（mWh）。単調増加のみ（減る動き禁止）＋下位桁ジッター。
+  // center は onGenTick の途中推定（任意）。常に [lo, hi] 内・prev 以上を返す。
+  function nextGenValue(prev, lo, hi, elapsedMs, rand, center) {
+    const loV = Math.max(1, lo || 1);
+    const hiV = Math.max(loV, hi || loV);
+    const prevV = Math.max(0, prev || 0);
+    if (prevV >= hiV) return hiV;
+    const frac = 1 - Math.exp(-Math.max(0, elapsedMs || 0) / 14000);
+    let base = Math.exp(Math.log(loV) + (Math.log(hiV) - Math.log(loV)) * Math.min(1, frac) * 0.9);
+    if (center > 0) base = Math.max(base, Math.min(hiV, center));
+    const r = typeof rand === 'number' ? rand : Math.random();
+    let cand = base * (1 + (r - 0.5) * 0.03);
+    if (cand <= prevV) cand = Math.min(hiV, prevV * 1.002 + 0.5);
+    return Math.min(hiV, Math.max(prevV, cand));
   }
 
   /* ========================================================================
@@ -420,20 +481,21 @@
       }
       // 1) ツール名（Deep Research / Deep Think）は周辺テキストからも拾う
       let think = 'unk';
+      let via = 'default';
       for (const [t, re] of GM_DETECT.THINK_RULES) {
-        if (re.test(label + ' ' + extra)) { think = t; break; }
+        if (re.test(label + ' ' + extra)) { think = t; via = 'tool'; break; }
       }
       // 2) ラベルのレベル表記（高・中・低 / High・Medium・Low）を周辺テキストより優先
       let explicitLevel = false;
       if (think === 'unk') {
         for (const [t, re] of GM_DETECT.LEVEL_RULES) {
-          if (re.test(label)) { think = t; explicitLevel = true; break; }
+          if (re.test(label)) { think = t; explicitLevel = true; via = 'level'; break; }
         }
       }
       // 3) ラベル内の思考キーワード
       if (think === 'unk' && !explicitLevel) {
         for (const [t, re] of GM_DETECT.LABEL_THINK_RULES) {
-          if (re.test(label)) { think = t; break; }
+          if (re.test(label)) { think = t; via = 'keyword'; break; }
         }
       }
       // 明示レベル（低/Low=unk）にはフォールバックを適用しない
@@ -441,12 +503,13 @@
         if (model === 'flash') think = 'off';
         else if (model === 'pro') think = 'std';
       }
-      return { model, think };
+      // label は表示専用（空白整理して20文字まで）。記録・送信には混ぜない（buildFeat 参照）
+      return { model, think, label: label.trim().replace(/\s+/g, ' ').slice(0, 20), via };
     },
 
     readModelAndThink(doc) {
       const d = doc || (typeof document !== 'undefined' ? document : null);
-      if (!d) return { model: 'unk', think: 'unk' };
+      if (!d) return { model: 'unk', think: 'unk', label: '', via: 'default' };
       let label = '';
       for (const sel of GM_DETECT.MODEL_SELECTORS) {
         const el = d.querySelector(sel);
@@ -683,8 +746,8 @@
   // Node テスト環境用エクスポート（DOMがない場合はここで終了）
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     globalThis.__GM_USERSCRIPT__ = {
-      GE, GM, HOME, homeOf, GM_DETECT,
-      BASE_MWH, multFromMwh, fmtMult, modeLabel,
+      GE, GM, HOME, homeOf, phoneWords, homeRange, GM_DETECT,
+      BASE_MWH, multFromMwh, fmtMult, multWords, multNum, modeLabel, buildFeat, nextGenValue,
       makeUuid, addEstToBucket, applyDeltaToBucket, backupEst,
       accReadyToSeal, buildSealedBatch, consentDecided, pickTransport
     };
@@ -1051,7 +1114,8 @@
       }
 
       delete ev[m.eid];
-      db.set({ ev, ed, acc, last: Date.now() });
+      // UI の確定ポップ・増分チップ用。合計差分の逆算は同時生成で混ざるため個別に保存する
+      db.set({ ev, ed, acc, last: Date.now(), lastDone: { eid: m.eid, w: finalEst.w, partial: !!fin.partial, t: Date.now() } });
       if (o.me && Object.keys(ev).length === 0) shouldSchedule = true;
     });
     if (shouldSchedule) schedulePromptFlush(DONE_FLUSH_DELAY_MS);
@@ -1409,6 +1473,9 @@
     const onAsk2 = typeof opts.onAsk2 === 'function' ? opts.onAsk2 : null;
     const onDone2 = typeof opts.onDone2 === 'function' ? opts.onDone2 : null;
     const onDomChange = typeof opts.onDomChange === 'function' ? opts.onDomChange : null;
+    const onGenStart = typeof opts.onGenStart === 'function' ? opts.onGenStart : null;
+    const onGenEnd = typeof opts.onGenEnd === 'function' ? opts.onGenEnd : null;
+    const onGenTick = typeof opts.onGenTick === 'function' ? opts.onGenTick : null;
 
     const count = s => document.querySelectorAll(s).length;
     const now = () => ({ u: count('user-query'), m: count('model-response'), path: location.pathname });
@@ -1437,7 +1504,7 @@
       activeWatchers.clear();
     };
 
-    function startOutputWatch(eid, preM, basePath, initThink) {
+    function startOutputWatch(eid, preM, basePath, initThink, modeFeat) {
       if (!onDone2 || !isOptedIn()) return;
       const startMs = Date.now();
       const maxMs = initThink === 'research' ? 600000 : 180000;
@@ -1447,11 +1514,17 @@
       let stableSec = 0;
       let lastInfo = null;
       let sawResponse = false;
+      let genEnded = false;
+      const endGenOnce = (partial, cancelled) => {
+        if (genEnded) return;
+        genEnded = true;
+        if (onGenEnd) { try { onGenEnd(eid, { partial: !!partial, cancelled: !!cancelled }); } catch {} }
+      };
 
       const finish = partial => {
         clearInterval(iv);
         activeWatchers.delete(stopWatch);
-        if (!isOptedIn()) return;
+        if (!isOptedIn()) { endGenOnce(true, true); return; }
         const genMs = Math.max(0, Date.now() - startMs);
         const info = lastInfo || { outChars: null, images: 0, imageDims: [], videos: 0, videoSec: null, hasThought: false };
         const payload = {
@@ -1467,15 +1540,18 @@
           payload.think = 'std';
         }
         onDone2(eid, payload);
+        endGenOnce(partial, false);
       };
 
-      const stopWatch = () => { clearInterval(iv); };
+      // 同意取消・監視停止の経路でも必ず onGenEnd を呼ぶ（生成中表示を残さない）
+      const stopWatch = () => { clearInterval(iv); endGenOnce(true, true); };
       activeWatchers.add(stopWatch);
 
       const iv = setInterval(() => {
         if (!isOptedIn()) {
           clearInterval(iv);
           activeWatchers.delete(stopWatch);
+          endGenOnce(true, true);
           return;
         }
         const curMatch = /\/(app|gem\/[^/]+)\/(\w+)/.exec(location.pathname);
@@ -1498,6 +1574,9 @@
         if (target) {
           const info = GM_DETECT.inspectResponse(target, GE);
           lastInfo = info;
+          if (onGenTick && info.outChars) {
+            try { onGenTick(eid, { ja: info.outChars.ja, other: info.outChars.other }); } catch {}
+          }
           const sig = `${info.outChars ? info.outChars.ja : -1}:${info.outChars ? info.outChars.other : -1}:${info.images}:${info.videos}`;
           if (sig === lastSig && (info.outChars !== null || info.images > 0 || info.videos > 0)) {
             if (!stopping) stableSec++;
@@ -1538,7 +1617,7 @@
             inChars = { ja: 0, other: 0 };
           }
         }
-        feat = { model: mt.model, think: mt.think, inChars, files };
+        feat = buildFeat(mt, inChars, files); // label/via を含めない
       }
       const me = g = { ...now(), strong, t: Date.now(), had, feat };
       if (strong) {
@@ -1557,10 +1636,11 @@
         const isBackup = how === 'backup';
         const f = isBackup
           ? { model: 'unk', think: 'unk', inChars: null, files: 0, backup: true }
-          : (snap && snap.feat ? snap.feat : { ...GM_DETECT.readModelAndThink(document), inChars: null, files: readFiles() });
+          : (snap && snap.feat ? snap.feat : buildFeat(GM_DETECT.readModelAndThink(document), null, readFiles()));
         onAsk2(eid, how, f);
         if (!isBackup) {
-          startOutputWatch(eid, snap ? snap.m : count('model-response'), snap ? snap.path : location.pathname, f.think);
+          if (onGenStart) { try { onGenStart(eid, f); } catch {} }
+          startOutputWatch(eid, snap ? snap.m : count('model-response'), snap ? snap.path : location.pathname, f.think, f);
         }
         return;
       }
@@ -1626,35 +1706,67 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `
 <style>
-  :host{all:initial;--glass:rgba(255,255,255,.82);--ink:#23211c;--sub:#6d6a5e;--line:rgba(35,33,28,.10);--brass:#c9a227;--leaf:#4a7c59;--card:rgba(35,33,28,.045);--shadow:0 4px 20px rgba(35,33,28,.10),0 1px 3px rgba(35,33,28,.06)}
-  @media(prefers-color-scheme:dark){:host{--glass:rgba(28,30,34,.78);--ink:#ece9e0;--sub:#a8a496;--line:rgba(236,233,224,.12);--brass:#e3c04a;--leaf:#7fb08c;--card:rgba(236,233,224,.06);--shadow:0 4px 20px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.25)}}
+  /* 陽だまりの計器（設計書§2）。黄色=日光、葉色=効率・省資源、赤は使わない */
+  :host{all:initial;
+    --sun:#FFD43B;--sun-edge:#E0B400;--sun-ink:#1F1A08;
+    --paper:rgba(255,251,234,.92);--ink:#22201A;--sub:#6B6450;
+    --line:rgba(34,32,26,.12);--leaf:#2F7D4F;--leaf-soft:#E3F1E6;
+    --amber:#B7791F;--gauge:linear-gradient(90deg,#7CCB93 0%,#FFD43B 50%,#E8A33A 100%);
+    --glass:var(--paper);--card:rgba(34,32,26,.045);
+    --shadow:0 4px 20px rgba(120,90,0,.14),0 1px 3px rgba(34,32,26,.06)}
+  @media(prefers-color-scheme:dark){:host{
+    --sun:#2B2612;--sun-edge:#F5C518;--sun-ink:#FFE58A;
+    --paper:rgba(27,26,21,.92);--ink:#F1ECDD;--sub:#B3AB93;
+    --line:rgba(241,236,221,.14);--leaf:#7CCB93;--leaf-soft:rgba(124,203,147,.12);
+    --amber:#F0B35A;--gauge:linear-gradient(90deg,#5FAF7A 0%,#E9C23A 50%,#E39A3A 100%);
+    --card:rgba(241,236,221,.06);
+    --shadow:0 4px 20px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.25)}}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   [hidden]{display:none!important}
   .wrap{display:flex;flex-direction:column;align-items:flex-end;gap:8px;font:13px/1.5 "Hiragino Sans","Yu Gothic UI",Meiryo,-apple-system,sans-serif;color:var(--ink)}
-  .glass{background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);border:1px solid var(--line);box-shadow:var(--shadow)}
-  /* バッジ: 倍率が主役。押下90msで沈み、戻り180msはバネ */
-  .badge{pointer-events:auto;appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:36px;padding:6px 14px;font:inherit;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1),box-shadow 180ms ease-out}
-  .badge:active{transform:scale(.97) translateY(1px);box-shadow:0 1px 6px rgba(35,33,28,.10);transition-duration:90ms;transition-timing-function:ease-out}
-  .badge.up{transform:scale(1.03);transition:transform 240ms cubic-bezier(.22,1,.36,1)}
-  .badge:focus-visible,.close:focus-visible,.btn:focus-visible,.guide:focus-visible,.guide-x:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
-  .b-top{display:flex;align-items:center;gap:8px}
-  .dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;background:var(--brass)}
-  .dot[data-t="-"]{background:var(--sub);opacity:.5}
-  .b-mult{font-size:15px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}
-  .b-cnt{font-size:11.5px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap}
-  .chev{font-size:10px;line-height:1;color:var(--sub)}
-  /* 導線ピル */
+  .glass{background:var(--paper);-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);border:1px solid var(--line);box-shadow:var(--shadow)}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  /* バッジ2行: 上段「軽い質問の 23 倍」下段「今日 約7.3 Wh・2回」。44px・押せるのはバッジだけ */
+  .badge{pointer-events:auto;appearance:none;-webkit-appearance:none;background:var(--sun);color:var(--sun-ink);
+    border:1.5px solid var(--sun-edge);border-radius:999px;min-height:44px;padding:5px 14px 5px 10px;
+    box-shadow:0 2px 10px rgba(120,90,0,.18);font:inherit;cursor:pointer;touch-action:manipulation;
+    display:flex;align-items:center;gap:8px;text-align:left;
+    transition:transform 180ms cubic-bezier(.34,1.56,.64,1),box-shadow 180ms ease-out}
+  .badge:active{transform:scale(.97) translateY(1px);box-shadow:0 1px 6px rgba(120,90,0,.18);transition-duration:90ms;transition-timing-function:ease-out}
+  .badge.pop{animation:gm-pop 320ms cubic-bezier(.34,1.56,.64,1)}
+  @keyframes gm-pop{0%{transform:scale(1)}40%{transform:scale(1.14)}75%{transform:scale(.97)}100%{transform:scale(1)}}
+  .badge:focus-visible,.close:focus-visible,.btn:focus-visible,.guide:focus-visible,.guide-x:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+  .logo{width:18px;height:18px;flex-shrink:0;color:var(--sun-ink)}
+  .logo.leaf{color:var(--leaf)}
+  .logo svg{width:100%;height:100%;display:block}
+  .badge.gen .logo{animation:gm-breathe 1600ms ease-in-out infinite}
+  @keyframes gm-breathe{0%,100%{opacity:.55}50%{opacity:1}}
+  .b-texts{display:flex;flex-direction:column;justify-content:center;line-height:1.25}
+  .b-main{font-size:12px;white-space:nowrap}
+  .b-main .num{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+  .b-sub{font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap;transition:opacity 160ms ease-out}
+  @media(prefers-color-scheme:dark){.b-sub{color:var(--sun-ink);opacity:.75}}
+  .gen-val{display:inline-block;min-width:4.5ch;font-variant-numeric:tabular-nums}
+  .chev{font-size:10px;line-height:1;color:var(--sun-ink);opacity:.6}
+  /* 増分チップ: 入力・タップを妨げない */
+  .chip{pointer-events:none;background:var(--leaf-soft);color:var(--leaf);border-radius:999px;
+    padding:4px 12px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;
+    opacity:0;transform:translateY(6px);transition:opacity 200ms ease-out,transform 200ms ease-out}
+  .chip.show{opacity:1;transform:translateY(0)}
+  .chip.leaving{opacity:0;transform:translateY(-8px);transition:opacity 280ms ease-in,transform 280ms ease-in}
+  .chip.partial{color:var(--sub)}
+  /* 導線ピル（×5以上） */
   .guide-row{pointer-events:auto;display:flex;align-items:center;gap:2px}
   .guide{appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:32px;padding:5px 12px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
   .guide:active{transform:scale(.97) translateY(1px);transition-duration:90ms}
   .guide-x{appearance:none;-webkit-appearance:none;background:none;border:none;color:var(--sub);width:28px;height:28px;font-size:14px;cursor:pointer;padding:0;touch-action:manipulation}
-  /* パネル: 右上起点で開く */
-  .panel{pointer-events:auto;width:320px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 148px);overflow-y:auto;border-radius:20px;transform-origin:top right}
+  /* パネル */
+  .panel{pointer-events:auto;width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 124px);overflow-y:auto;border-radius:20px;transform-origin:top right}
   .panel.opening{animation:gm-in 280ms cubic-bezier(.22,1,.36,1)}
   .panel.closing{animation:gm-out 200ms ease-in forwards}
   @keyframes gm-in{from{opacity:0;transform:scale(.96) translateY(-6px)}to{opacity:1;transform:none}}
   @keyframes gm-out{to{opacity:0;transform:scale(.97) translateY(-4px)}}
-  .p-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 0}
+  .p-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;padding:14px 16px 0}
   .p-title{font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--sub);margin:0}
   .close{appearance:none;-webkit-appearance:none;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--sub);font:400 15px/1 sans-serif;cursor:pointer;display:grid;place-items:center;padding:0;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
   .close:active{transform:scale(.94);transition-duration:90ms}
@@ -1662,66 +1774,88 @@
   .sec{display:grid;gap:6px}
   .sec + .sec{border-top:1px solid var(--line);padding-top:12px}
   .sec-h{font-size:11.5px;font-weight:700;letter-spacing:.06em;color:var(--sub);margin:0}
-  .hero{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-  .hero-mult{font-size:34px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
-  .hero-mult .x{color:var(--brass)}
-  .hero-label{font-size:12px;color:var(--sub)}
   .today-line{font-size:13px;font-variant-numeric:tabular-nums}
-  .today-line b{font-size:15px}
+  .today-line b{font-size:20px}
   .muted{color:var(--sub);font-size:12px;line-height:1.5}
-  .warn{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:11.5px;line-height:1.5;color:var(--sub)}
+  .warn{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:11.5px;line-height:1.5;color:var(--amber)}
   .err{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:12px;line-height:1.5}
   .okmsg{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:12px;line-height:1.5;color:var(--leaf)}
   .heavy{background:var(--card);border-radius:12px;padding:7px 10px;font-size:12px;font-weight:700;display:flex;justify-content:space-between;align-items:center;font-variant-numeric:tabular-nums}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .card{background:var(--card);border-radius:14px;padding:10px 12px;animation:gm-card 160ms ease-out both}
-  .grid2 .card:nth-child(2){animation-delay:40ms}.grid2 .card:nth-child(3){animation-delay:80ms}.grid2 .card:nth-child(4){animation-delay:120ms}
-  @keyframes gm-card{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-  .k{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--sub)}
-  .k svg{width:14px;height:14px;stroke:var(--sub);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
-  .v{display:block;font-size:16px;font-weight:700;line-height:1.35;font-variant-numeric:tabular-nums;margin-top:2px}
-  .resource{font-size:11.5px;color:var(--leaf);line-height:1.5;margin:0}
-  .resource .src{color:var(--sub);font-size:10.5px}
+  /* 今のモード見出し＋対数ゲージ */
+  .mode-head{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700;line-height:1.4}
+  .mode-head .logo{color:var(--amber)}
+  .mode-head .logo.leaf{color:var(--leaf)}
+  .mode-head .num{font-size:19px;font-variant-numeric:tabular-nums}
+  .gauge-wrap{padding:2px 2px 0}
+  .gauge{position:relative;height:6px;border-radius:3px;background:var(--gauge)}
+  .gauge-dot{position:absolute;top:50%;width:10px;height:10px;border-radius:50%;background:var(--paper);border:2px solid var(--ink);transform:translate(-50%,-50%)}
+  .gauge-ticks{display:flex;justify-content:space-between;font-size:10.5px;color:var(--sub);margin-top:3px}
+  /* 推定の幅バー（対数スケール） */
+  .rangebar{position:relative;height:6px;border-radius:3px;background:var(--card);margin:4px 2px 0}
+  .rangebar i{position:absolute;top:0;height:100%;border-radius:3px;background:var(--gauge);opacity:.85}
+  .rangebar b{position:absolute;top:50%;width:10px;height:10px;border-radius:50%;background:var(--paper);border:2px solid var(--ink);transform:translate(-50%,-50%)}
+  /* 換算: 主役はスマホ、2番手は電気代 */
+  .conv{display:grid;gap:8px}
+  .conv-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+  .conv-row .k{font-size:12px;color:var(--sub);flex-shrink:0}
+  .conv-row .v{font-size:15px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+  .conv-row .v small{display:block;font-size:11px;font-weight:400;color:var(--sub)}
+  .conv-note{font-size:10.5px;color:var(--sub);line-height:1.55;margin:0}
+  /* 省資源カード */
+  .eco{background:var(--leaf-soft);color:var(--leaf);border-radius:14px;padding:10px 12px;font-size:12px;line-height:1.6;display:flex;gap:8px;align-items:flex-start}
+  .eco .eco-icons{display:flex;gap:4px;flex-shrink:0;padding-top:2px}
+  .eco .eco-icons svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .eco .src{opacity:.75;font-size:10.5px}
   .week-bars{display:flex;align-items:flex-end;gap:6px;height:44px;padding-top:4px}
   .wb{flex:1;display:grid;gap:3px;justify-items:center}
   .wb i{display:block;width:100%;max-width:22px;border-radius:4px 4px 2px 2px;background:var(--card);min-height:3px}
-  .wb i.max{background:var(--brass)}
+  .wb i.max{background:var(--sun-edge)}
   .wb span{font-size:9.5px;color:var(--sub)}
   .kv{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
   .kv strong{font-size:14px;font-variant-numeric:tabular-nums}
   .tier-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .tier{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;background:var(--card);color:var(--sub)}
   .tier[data-t="S"],.tier[data-t="A"]{color:var(--ink)}
-  .tier[data-t="S"]{box-shadow:inset 0 0 0 1px var(--brass)}
+  .tier[data-t="S"]{box-shadow:inset 0 0 0 1px var(--sun-edge)}
   .bar{height:6px;background:var(--card);border-radius:3px;overflow:hidden}
-  .bar i{display:block;height:100%;background:var(--brass);border-radius:3px;width:0;transition:width 400ms cubic-bezier(.22,1,.36,1)}
+  .bar i{display:block;height:100%;background:var(--sun-edge);border-radius:3px;width:0;transition:width 400ms cubic-bezier(.22,1,.36,1)}
+  details.more{border-top:1px solid var(--line);padding-top:10px}
+  details.more summary{font-size:12px;font-weight:700;color:var(--sub);cursor:pointer;padding:2px 0}
+  .more-body{display:grid;gap:6px;padding-top:8px}
   .join-box,.consent-box,.setup-box,.acct-box{background:var(--card);border-radius:14px;padding:12px;font-size:12px;line-height:1.6;display:grid;gap:8px}
   .setup-title{font-size:13px;font-weight:700;margin:0}
   .consent-actions,.actions{display:flex;gap:8px;flex-wrap:wrap}
-  .btn{appearance:none;-webkit-appearance:none;min-height:36px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--glass);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
+  .btn{appearance:none;-webkit-appearance:none;min-height:36px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
   .btn:active{transform:scale(.98);transition-duration:100ms;transition-timing-function:ease-out}
-  .btn.pri{background:var(--ink);color:var(--glass);border-color:var(--ink)}
+  .btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
   .btn.sm{min-height:32px;padding:4px 12px;font-size:12px}
   .btn:disabled{opacity:.5;cursor:default}
   .link-form{display:grid;gap:8px}
-  .inp{width:100%;min-height:40px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--glass);color:var(--ink);font:16px/1.3 inherit}
-  .inp:focus{outline:2px solid var(--brass);outline-offset:1px}
+  .inp{width:100%;min-height:40px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);font:16px/1.3 inherit}
+  .inp:focus{outline:2px solid var(--amber);outline-offset:1px}
   .opt-link{appearance:none;-webkit-appearance:none;background:none;border:none;padding:4px 0;color:var(--sub);font:inherit;font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
   .note{border-top:1px solid var(--line);padding-top:10px;font-size:11px;line-height:1.55;color:var(--sub);margin:0}
   @media(prefers-reduced-motion:reduce){
     .badge,.guide,.close,.btn,.bar i{transition:none}
-    .panel.opening,.panel.closing,.card{animation:gm-fade 120ms ease-out}
+    .badge.gen .logo{animation:none}
+    .badge.pop{animation:none}
+    .chip{transform:none;transition:opacity 120ms ease-out}
+    .chip.leaving{transform:none;transition:opacity 120ms ease-out}
+    .panel.opening,.panel.closing{animation:gm-fade 120ms ease-out}
     @keyframes gm-fade{from{opacity:0}to{opacity:1}}
   }
-
-  .badge{min-height:44px;padding:8px 16px}
-  .panel{width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 124px)}
-  .p-head{position:sticky;top:0;z-index:1}
 </style>
 <div class="wrap">
-  <button type="button" class="badge glass" aria-expanded="false" aria-controls="gm-panel" aria-label="電力メーター">
-    <span class="b-top"><span class="dot" data-t="-"></span><span class="b-mult" data-f="bMult">×—</span><span class="b-cnt" data-f="bSub">今日 0回</span><span class="chev" aria-hidden="true">▾</span></span>
+  <button type="button" class="badge" aria-expanded="false" aria-controls="gm-panel" aria-label="電力メーター" aria-busy="false">
+    <span class="logo" data-f="bLogo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/><path d="M5 19c1.5-4 4-7.5 7.5-10.5"/><path d="M13.5 6.5 10 12h3l-1.8 4.5L15 11h-3z" fill="currentColor" stroke="none"/></svg></span>
+    <span class="b-texts">
+      <span class="b-main" data-f="bMult">軽い質問なみ</span>
+      <span class="b-sub" data-f="bSub">今日 0 Wh・0回</span>
+    </span>
+    <span class="chev" aria-hidden="true">▾</span>
   </button>
+  <div class="chip" data-f="chip" hidden aria-hidden="true"></div>
+  <div class="sr-only" data-f="live" aria-live="polite"></div>
   <div class="guide-row" hidden>
     <button type="button" class="guide glass" data-f="guideBtn">軽いモードに戻す ›</button>
     <button type="button" class="guide-x" data-f="guideX" aria-label="この提案を閉じる">×</button>
@@ -1746,24 +1880,47 @@
       </div>
 
       <div class="sec">
-        <div class="hero"><span class="hero-mult" data-f="heroMult">×—</span><span class="hero-label" data-f="heroLabel">標準の質問 = ×1.0</span></div>
-        <div class="today-line">今日 <b data-f="tWh">0</b> Wh（推定）<span class="muted" data-f="tCnt"></span></div>
+        <p class="sec-h">今日</p>
+        <div class="today-line">今日の推定 <b data-f="tWh">0</b> Wh<span class="muted" data-f="tCnt"></span></div>
+        <div class="rangebar" data-f="rangeBar" hidden><i data-f="rangeSeg"></i><b data-f="rangeDot"></b></div>
         <span class="muted" data-f="tRange" hidden></span>
-        <span class="muted" data-f="avgMultNote" hidden></span>
         <div class="heavy" data-f="tHeavy" hidden><span>画像・動画（別枠）</span><span data-f="tHeavyVal"></span></div>
-        <div class="warn" data-f="modelWarn" hidden>モデルを読み取れていません。推定の幅が広がっています</div>
-        <span class="muted" data-f="modelUnkNote" hidden></span>
-        <span class="muted" data-f="guideNote" hidden></span>
-        <div class="grid2">
-          <div class="card"><span class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 7.5 12 12l3.5-4.5M12 12v5M9 14.5h6"/></svg>電気代</span><span class="v" data-f="hy"></span></div>
-          <div class="card"><span class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h9a3 3 0 1 0-3-3M3 12h13a3 3 0 1 1-3 3M3 16h6a2.5 2.5 0 1 1-2.5 2.5"/></svg>エアコン</span><span class="v" data-f="ha"></span></div>
-          <div class="card"><span class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M10.5 18h3"/></svg>スマホ充電</span><span class="v" data-f="hp"></span></div>
-          <div class="card"><span class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 1 3.5 10.9c-.7.5-1 1.2-1 2.1h-5c0-.9-.3-1.6-1-2.1A6 6 0 0 1 12 3z"/></svg>照明（LED）</span><span class="v" data-f="hl"></span></div>
-        </div>
-        <p class="resource" data-f="resource"></p>
         <div class="actions">
           <button type="button" class="btn sm" data-f="btnPlus">＋1回 手動で記録</button>
         </div>
+      </div>
+
+      <div class="sec">
+        <p class="sec-h">今のモード</p>
+        <div class="mode-head">
+          <span class="logo" data-f="pLogo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/><path d="M5 19c1.5-4 4-7.5 7.5-10.5"/><path d="M13.5 6.5 10 12h3l-1.8 4.5L15 11h-3z" fill="currentColor" stroke="none"/></svg></span>
+          <span data-f="heroHead">軽い質問なみ</span>
+        </div>
+        <span class="muted">軽い質問 = Flash・思考なし・短い質問1回 ≒ 0.24 Wh</span>
+        <div class="gauge-wrap" data-f="gaugeWrap">
+          <div class="gauge"><span class="gauge-dot" data-f="gaugeDot" style="left:0%"></span></div>
+          <div class="gauge-ticks"><span>軽い</span><span>×10</span><span>×100</span></div>
+        </div>
+        <div class="warn" data-f="modelWarn" hidden></div>
+        <span class="muted" data-f="guideNote" hidden></span>
+      </div>
+
+      <div class="sec">
+        <p class="sec-h">身近な換算（今日分）</p>
+        <span class="muted" data-f="wideNote" hidden>幅が大きい推定です</span>
+        <div class="conv">
+          <div class="conv-row"><span class="k">スマホの充電</span><span class="v"><span data-f="hp"></span><small data-f="hpRange"></small></span></div>
+          <div class="conv-row"><span class="k">電気代</span><span class="v" data-f="hy"></span></div>
+        </div>
+        <p class="conv-note">スマホ1回分 = 15 Wh（一般的なスマホ電池の容量。充電ロスは含めない）。データセンター側の推定で、端末の電池は減りません。</p>
+      </div>
+
+      <div class="eco" data-f="ecoCard">
+        <span class="eco-icons" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 3.5c3 4.2 5.5 7.6 5.5 11a5.5 5.5 0 1 1-11 0c0-3.4 2.5-6.8 5.5-11z"/></svg>
+          <svg viewBox="0 0 24 24"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/><path d="M5 19c1.5-4 4-7.5 7.5-10.5"/></svg>
+        </span>
+        <span data-f="resource"></span>
       </div>
 
       <div class="sec">
@@ -1784,6 +1941,17 @@
         <div class="bar"><i data-f="teamGoalBar"></i></div>
         <span class="muted" data-f="teamGoalNote"></span>
       </div>
+
+      <details class="more">
+        <summary>くわしく</summary>
+        <div class="more-body">
+          <span class="muted">推定のしくみ: モデル・思考モード・質問と回答の文字数から、1回ごとの消費電力を幅（少なめ〜多め）で見積もっています。代表値はその真ん中あたりの目安で、実際の消費量とは異なります。</span>
+          <span class="muted" data-f="avgMultNote" hidden></span>
+          <div class="kv"><span class="muted">エアコン換算（今日分）</span><strong data-f="ha"></strong></div>
+          <div class="kv"><span class="muted">照明（LED）換算（今日分）</span><strong data-f="hl"></strong></div>
+          <span class="muted" data-f="modelUnkNote" hidden></span>
+        </div>
+      </details>
 
       <div class="sec">
         <p class="sec-h">PC拡張とのアカウント連携（任意）</p>
@@ -1816,26 +1984,29 @@
     </div>
   </section>
 </div>`;
-
   const badge = root.querySelector('.badge');
-  const dot = root.querySelector('.dot');
   const guideRow = root.querySelector('.guide-row');
   const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let shownMult = 0, multAnim = 0;
-  const countMult = (el, to, label) => {
-    const from = shownMult; shownMult = to;
-    if (label) f('heroLabel').textContent = label;
-    const render = v => { el.textContent = fmtMult(v); };
-    if (reduced() || typeof requestAnimationFrame !== 'function' || Math.abs(to - from) < 0.05) { render(to); return; }
-    cancelAnimationFrame(multAnim);
-    const t0 = performance.now();
-    const step = t => {
-      const pr = Math.min(1, (t - t0) / 600);
-      render(from + (to - from) * (1 - Math.pow(1 - pr, 4)));
-      if (pr < 1) multAnim = requestAnimationFrame(step);
+  // バッジ上段: 数字だけ大きく（17px/700）、他は12px（設計書§1）
+  const renderMult = (el, m, kind) => {
+    if (!el) return;
+    el.textContent = '';
+    const add = (txt, cls) => {
+      const sp = document.createElement('span');
+      if (cls) sp.className = cls;
+      sp.textContent = txt;
+      el.append(sp);
     };
-    multAnim = requestAnimationFrame(step);
+    if (kind === 'unconsented') { add('タップして計測を開始'); return; }
+    if (!(m > 0)) { add(kind === 'unknown' ? '今日の平均 —倍' : '軽い質問なみ'); return; }
+    if (kind === 'unknown') { add('今日の平均 '); add(multNum(m), 'num'); add(' 倍'); return; }
+    if (m < 1.5) { add('軽い質問なみ'); return; }
+    add('軽い質問の '); add(multNum(m), 'num'); add(' 倍');
   };
+  // 対数ゲージ位置: ×1 左端・×10 中央・×100 右端
+  const gaugePos = m => Math.max(0, Math.min(1, Math.log10(Math.max(1, m || 1)) / 2));
+  // 幅バー位置: 0.1〜100 Wh の対数スケール
+  const rangePos = wh => Math.max(0, Math.min(1, (Math.log10(Math.max(0.1, wh || 0.1)) + 1) / 3));
   /* 導線ピル: 閾値 ×5（深い思考・上位モデル×思考で超える水準。content.js と共通）。
      1セッション最大3回、閉じたら再表示なし。自動切替はしない。 */
   const GUIDE_MULT = 5, GUIDE_MAX = 3;
@@ -1885,7 +2056,196 @@
   let okMsg = '';
   let okTimer = 0;
   let unlinkArmAt = 0;
-  let lastMode = { model: 'unk', think: 'unk' };
+  let lastMode = { model: 'unk', think: 'unk', label: '', via: 'default' };
+
+  /* ---- 生成中アニメーション（設計書§4＋スウォーム案） ----
+     完全ランダムではなく単調増加カウントアップ＋下位桁ジッター＋「~」表記。
+     減る動きは禁止。タイマーは1本、hidden 中は更新停止、入力は妨げない。 */
+  const gen = {
+    active: new Map(), // eid -> {feat, lo, hi, center, ending, partial, fallbackTimer}
+    timer: 0, startedAt: 0, shown: 0, lo: 0, hi: 0,
+    normalSub: '', prevTodayMwh: 0, todayCount: 0,
+    seenLastDone: 0, chipSum: 0, chipCount: 0, chipPartial: false,
+    chipHideTimer: 0, chipRemoveTimer: 0, countAnim: 0, consumed: new Set()
+  };
+  const genToday = () => {
+    if (GM.e1Enabled(o) && !o.v1Fallback) {
+      const td = GM.todayE1(o);
+      return { w: td.w, c: td.c };
+    }
+    const n = GM.today(o);
+    return { w: n * 240, c: n };
+  };
+  const setNormalSub = (wMwh, c) => {
+    gen.todayCount = c;
+    gen.normalSub = `今日 約${wMwh > 0 ? GE.sig2(wMwh) : '0'} Wh・${c}回`;
+    if (gen.active.size === 0) f('bSub').textContent = gen.normalSub;
+  };
+  const renderGenSub = () => {
+    const el = f('bSub');
+    if (reduced()) { el.textContent = '計測中…'; return; }
+    el.textContent = '';
+    const pre = document.createElement('span');
+    pre.textContent = 'この質問 ';
+    const val = document.createElement('span');
+    val.className = 'gen-val';
+    val.setAttribute('aria-hidden', 'true');
+    val.textContent = '~' + GE.sig2(gen.shown) + ' Wh';
+    el.append(pre, val);
+  };
+  const genRange = () => {
+    let lo = 0, hi = 0, center = 0;
+    for (const e of gen.active.values()) { lo += e.lo; hi += e.hi; center += e.center || 0; }
+    gen.lo = lo; gen.hi = Math.max(hi, lo); gen.center = center;
+  };
+  const scheduleGenTick = () => {
+    clearTimeout(gen.timer);
+    if (gen.active.size === 0) return;
+    const elapsed = Date.now() - gen.startedAt;
+    const interval = document.hidden ? 500 : (elapsed > 20000 ? 200 : 70);
+    gen.timer = setTimeout(genTick, interval);
+  };
+  function genTick() {
+    if (gen.active.size === 0) return;
+    if (!document.hidden && !reduced()) {
+      genRange();
+      gen.shown = nextGenValue(gen.shown, gen.lo, gen.hi, Date.now() - gen.startedAt, Math.random(), gen.center);
+      const val = root.querySelector('.gen-val');
+      if (val) val.textContent = '~' + GE.sig2(gen.shown) + ' Wh';
+      else renderGenSub();
+    }
+    scheduleGenTick();
+  }
+  const popBadge = () => {
+    if (reduced()) return;
+    badge.classList.remove('pop');
+    void badge.offsetWidth;
+    badge.classList.add('pop');
+    setTimeout(() => badge.classList.remove('pop'), 340);
+  };
+  const hideChip = () => {
+    const chip = f('chip');
+    clearTimeout(gen.chipHideTimer); clearTimeout(gen.chipRemoveTimer);
+    if (reduced()) {
+      chip.hidden = true; chip.classList.remove('show', 'leaving', 'partial');
+    } else {
+      chip.classList.remove('show');
+      chip.classList.add('leaving');
+      gen.chipRemoveTimer = setTimeout(() => {
+        chip.hidden = true; chip.classList.remove('leaving', 'partial');
+      }, 280);
+    }
+    gen.chipSum = 0; gen.chipCount = 0; gen.chipPartial = false;
+  };
+  // 増分チップ。表示中なら合算して1つにまとめる（キュー禁止）
+  const showChip = (wMwh, partial) => {
+    gen.chipSum += wMwh;
+    gen.chipCount += 1;
+    gen.chipPartial = gen.chipPartial || !!partial;
+    const chip = f('chip');
+    const multi = gen.chipCount > 1 ? `（${gen.chipCount}件）` : '';
+    chip.textContent = gen.chipPartial && gen.chipCount === 1
+      ? `+約${GE.sig2(gen.chipSum)} Wh（途中まで）`
+      : `+${gen.chipPartial ? '約' : ''}${GE.sig2(gen.chipSum)} Wh${multi}`;
+    chip.classList.toggle('partial', gen.chipPartial);
+    chip.hidden = false;
+    chip.classList.remove('leaving');
+    requestAnimationFrame(() => chip.classList.add('show'));
+    clearTimeout(gen.chipHideTimer);
+    gen.chipHideTimer = setTimeout(hideChip, 1920); // 入場200+表示1920+退場280=合計2400ms
+  };
+  const countUpToday = () => {
+    const { w, c } = genToday();
+    const from = gen.prevTodayMwh;
+    gen.todayCount = c;
+    gen.normalSub = `今日 約${w > 0 ? GE.sig2(w) : '0'} Wh・${c}回`;
+    const el = f('bSub');
+    if (reduced() || typeof requestAnimationFrame !== 'function' || !(w > from)) {
+      el.textContent = gen.normalSub;
+      return;
+    }
+    cancelAnimationFrame(gen.countAnim);
+    const t0 = performance.now();
+    const step = t => {
+      const pr = Math.min(1, (t - t0) / 400);
+      const eased = 1 - Math.pow(1 - pr, 4); // cubic-bezier(.16,1,.3,1) 相当
+      const v = from + (w - from) * eased;
+      el.textContent = `今日 約${GE.sig2(v)} Wh・${c}回`;
+      if (pr < 1) gen.countAnim = requestAnimationFrame(step);
+      else el.textContent = gen.normalSub;
+    };
+    gen.countAnim = requestAnimationFrame(step);
+  };
+  const finishGenDisplay = () => {
+    clearTimeout(gen.timer);
+    badge.classList.remove('gen');
+    badge.setAttribute('aria-busy', 'false');
+    gen.shown = 0;
+    countUpToday();
+  };
+  const onGenStartUI = (eid, feat) => {
+    const est = GE.estimate({ model: feat?.model, think: feat?.think });
+    if (gen.active.size === 0) {
+      gen.startedAt = Date.now();
+      gen.prevTodayMwh = genToday().w;
+      gen.shown = est.lo;
+    }
+    gen.active.set(eid, { feat: feat || {}, lo: est.lo, hi: est.hi, center: 0, ending: false, partial: false, fallbackTimer: 0 });
+    genRange();
+    gen.shown = Math.max(gen.shown, Math.min(gen.lo, gen.hi));
+    badge.classList.add('gen');
+    badge.setAttribute('aria-busy', 'true');
+    renderGenSub();
+    scheduleGenTick();
+  };
+  const onGenTickUI = (eid, chars) => {
+    const e = gen.active.get(eid);
+    if (!e || !chars) return;
+    // 途中推定を中心に置く。表示は単調増加のまま（nextGenValue が下限を守る）
+    e.center = GE.estimate({ model: e.feat.model, think: e.feat.think, inChars: e.feat.inChars ?? null, outChars: chars, files: e.feat.files || 0 }).w;
+  };
+  const removeGen = eid => {
+    const e = gen.active.get(eid);
+    if (e) clearTimeout(e.fallbackTimer);
+    gen.active.delete(eid);
+    if (gen.active.size === 0) finishGenDisplay();
+    else { genRange(); renderGenSub(); }
+  };
+  const onGenEndUI = (eid, info) => {
+    const e = gen.active.get(eid);
+    if (!e) return;
+    if (info?.cancelled) { removeGen(eid); return; }
+    e.ending = true;
+    e.partial = !!info?.partial;
+    // lastDone（handleDone2 の db.set）が来ればそちらで確定表示する。
+    // 来なければ控えめに打ち切り表示して生成中表示を残さない。
+    e.fallbackTimer = setTimeout(() => {
+      if (!gen.active.has(eid)) return;
+      const approx = gen.shown;
+      gen.consumed.add(eid); // 後から lastDone が来ても二重にチップを出さない
+      removeGen(eid);
+      showChip(approx, true);
+    }, 1600);
+  };
+  const processLastDone = ld => {
+    if (!ld || !(ld.t > gen.seenLastDone)) return;
+    gen.seenLastDone = ld.t;
+    if (gen.consumed.has(ld.eid)) { gen.consumed.delete(ld.eid); return; }
+    const wasActive = gen.active.has(ld.eid);
+    if (wasActive) {
+      const e = gen.active.get(ld.eid);
+      clearTimeout(e.fallbackTimer);
+      gen.active.delete(ld.eid);
+      // 同時生成中は残りの下限に確定分を足し、表示が減らないようにする
+      if (gen.active.size > 0) { genRange(); gen.shown = Math.max(gen.shown, gen.lo); renderGenSub(); }
+    }
+    if (!ld.partial) popBadge();
+    showChip(ld.w || 0, !!ld.partial);
+    const t = genToday();
+    f('live').textContent = `この質問 約${GE.sig2(ld.w || 0)} Wh。今日 約${t.w > 0 ? GE.sig2(t.w) : '0'} Wh`;
+    if (wasActive && gen.active.size === 0) finishGenDisplay();
+  };
+  gen.seenLastDone = o.lastDone?.t || 0; // 起動時に過去の確定を再生しない
 
   const flashOk = msg => {
     okMsg = msg;
@@ -1975,7 +2335,8 @@
       await addV1(1, 'manual');
       await flushV1();
     }
-    pulse();
+    popBadge();
+    showChip(240, false);
   });
 
   f('linkForm').addEventListener('submit', async e => {
@@ -2063,12 +2424,72 @@
     }
   }
 
+  const setLogoLeaf = mult => {
+    const leaf = mult > 0 && mult < 3;
+    f('bLogo').classList.toggle('leaf', leaf);
+    f('pLogo').classList.toggle('leaf', leaf);
+  };
+  // パネル見出し「Neon 高 は 軽い質問の約23倍」＋対数ゲージ
+  const drawModeHead = (mult, kind, label) => {
+    const el = f('heroHead');
+    el.textContent = '';
+    const add = (txt, cls) => {
+      const sp = document.createElement('span');
+      if (cls) sp.className = cls;
+      sp.textContent = txt;
+      el.append(sp);
+    };
+    if (kind === 'unconsented') add('タップして計測を開始');
+    else if (!(mult > 0)) add(kind === 'unknown' ? '今のモードを読み取れていません' : '軽い質問なみ');
+    else if (mult < 1.5 && kind !== 'unknown') add(`${label || '今のモード'} は 軽い質問なみ`);
+    else {
+      add(`${label || (kind === 'unknown' ? '今日の平均' : '今のモード')} は 軽い質問の約`);
+      add(multNum(mult), 'num');
+      add('倍');
+    }
+    f('gaugeDot').style.left = (gaugePos(mult) * 100) + '%';
+    setLogoLeaf(mult);
+  };
+  // 換算: スマホ（言葉＋幅）と電気代（幅併記）。エアコン/LED は「くわしく」へ
+  const drawConversion = (tWh, loWh, hiWh) => {
+    const h = homeOf(tWh, o.rate);
+    const hasRange = hiWh > loWh && loWh > 0;
+    const hr = homeRange(loWh, hiWh, o.rate);
+    f('wideNote').hidden = !(hasRange && hr.wide);
+    f('hp').textContent = 'およそ' + phoneWords(tWh / HOME.phone);
+    f('hpRange').textContent = hasRange ? `（少なめなら${hr.phoneLo}、多めなら${hr.phoneHi}）` : '';
+    f('hy').textContent = hasRange
+      ? `約${h.yen}（${hr.yenLo.replace(/円$/, '')}〜${hr.yenHi}）`
+      : `約${h.yen}`;
+    f('ha').textContent = h.aircon;
+    f('hl').textContent = h.led;
+  };
+  // 今日の幅バー（対数スケール、● が代表値）
+  const drawRangeBar = (wMwh, loMwh, hiMwh) => {
+    const has = loMwh > 0 && hiMwh > loMwh;
+    f('rangeBar').hidden = !has;
+    f('tRange').hidden = !has;
+    if (!has) return;
+    const loP = rangePos(loMwh / 1000) * 100;
+    const hiP = rangePos(hiMwh / 1000) * 100;
+    const seg = f('rangeSeg');
+    seg.style.left = loP + '%';
+    seg.style.width = Math.max(1, hiP - loP) + '%';
+    f('rangeDot').style.left = (rangePos(wMwh / 1000) * 100) + '%';
+    f('tRange').textContent = `${GE.sig2(loMwh)}〜${GE.sig2(hiMwh)} Wh の幅（この端末計測分）`;
+  };
+  // 幅が10倍を超えたら有効数字1桁（設計書§3）
+  const todayWhText = (wMwh, loMwh, hiMwh) => {
+    if (!(wMwh > 0)) return '0';
+    if (loMwh > 0 && hiMwh / loMwh >= 10) return '約' + Number((wMwh / 1000).toPrecision(1)).toLocaleString('ja-JP');
+    return '約' + GE.sig2(wMwh);
+  };
+
   function drawE1() {
     updateCurrentMode();
     const td = GM.todayE1(o);
     const wk = GM.weekE1(o);
     const tWh = td.w / 1000;
-    const h = homeOf(tWh, o.rate);
     const s2 = o.me && o.state2 && o.state2.srv === 'v2' ? o.state2 : null;
     const me2 = s2?.me || null;
     const tierInfo = me2 && me2.status === 'ready' && me2.r != null ? GM.tierFromR(me2.r) : { tier: '-', label: '計測中' };
@@ -2079,12 +2500,11 @@
     const avgMult = td.c > 0 ? multFromMwh(td.w / td.c) : 0;
     const badgeMult = modeKnown ? modeMult : avgMult;
 
-    dot.dataset.t = tierInfo.tier;
-    f('bMult').textContent = fmtMult(badgeMult);
-    f('bSub').textContent = `今日 ${td.c}回`;
+    renderMult(f('bMult'), badgeMult, modeKnown ? 'mode' : 'unknown');
+    setNormalSub(td.w, td.c);
     updateGuide(modeKnown ? modeMult : 0);
-    countMult(f('heroMult'), badgeMult,
-      modeKnown ? `今のモード（${modeLabel(lastMode)}）の標準比` : avgMult > 0 ? '今日の1回あたり平均（標準比）' : '標準の質問 = ×1.0');
+    drawModeHead(badgeMult, modeKnown ? 'mode' : 'unknown',
+      modeKnown ? modeLabel(lastMode) : '今日の平均');
     f('guideNote').hidden = !guideNote;
     f('guideNote').textContent = guideNote;
 
@@ -2093,26 +2513,26 @@
     f('optInLink').hidden = true;
     f('optOutLink').hidden = false;
 
-    f('tWh').textContent = td.w > 0 ? '約' + GE.sig2(td.w) : '0';
-    f('tCnt').textContent = `今日 ${td.c}回`;
-    const hasRange = td.c > 0 && (td.lo > 0 || td.hi > 0);
-    f('tRange').hidden = !hasRange;
-    f('tRange').textContent = hasRange ? `推定の幅 ${GE.sig2(td.lo)}〜${GE.sig2(td.hi)} Wh（この端末計測分）` : '';
+    f('tWh').textContent = todayWhText(td.w, td.lo, td.hi);
+    f('tCnt').textContent = `・${td.c}回`;
+    drawRangeBar(td.w, td.lo, td.hi);
 
-    const showAvgSub = modeKnown && avgMult > 0;
-    f('avgMultNote').hidden = !showAvgSub;
-    f('avgMultNote').textContent = showAvgSub ? `今日の1回あたり平均: 標準の約 ${fmtMult(avgMult)}（基準 0.24 Wh/回）` : '';
+    f('avgMultNote').hidden = !(avgMult > 0);
+    f('avgMultNote').textContent = avgMult > 0
+      ? `今日の平均倍率: 軽い質問の約${multNum(avgMult)}倍（1回あたり）` : '';
 
     f('tHeavy').hidden = !(td.h > 0);
     f('tHeavyVal').textContent = td.h > 0 ? `約${GE.sig2(td.h)} Wh` : '';
-    f('modelWarn').hidden = !(wk.c > 0 && wk.modelUnkRate >= 0.5);
+    // 警告は「今のモードが不明」のときだけ（過去の記録は「くわしく」へ。設計書§5）
+    f('modelWarn').hidden = modeKnown;
+    f('modelWarn').textContent = modeKnown ? '' : (avgMult > 0
+      ? `今のモードを読み取れていません。今日の平均（軽い質問の${multNum(avgMult)}倍）を表示しています`
+      : '今のモードを読み取れていません。今日の平均もまだありません。');
     f('modelUnkNote').hidden = !(wk.modelUnk > 0);
-    f('modelUnkNote').textContent = wk.modelUnk > 0 ? `この7日間でモデルを読み取れなかった回: ${wk.modelUnk}回` : '';
+    f('modelUnkNote').textContent = wk.modelUnk > 0
+      ? `この7日間のうち ${wk.modelUnk}回はモデルが分からず、幅を広めに計算しました` : '';
 
-    f('hy').textContent = h.yen;
-    f('ha').textContent = h.aircon;
-    f('hp').textContent = h.phone;
-    f('hl').textContent = h.led;
+    drawConversion(tWh, td.lo / 1000, td.hi / 1000);
     drawResource(tWh);
     drawWeekBars(Array.from({ length: 7 }, (_, i) => ((o.ed || {})[GM.jstDay(6 - i)]?.w || 0) / 1000));
 
@@ -2174,18 +2594,17 @@
   function drawV1() {
     const n = GM.today(o);
     const tWh = n * GM.wh;
-    const h = homeOf(tWh, o.rate);
     const local = GM.localCounts(o);
     const sRank = o.me && o.state && Array.isArray(o.state.rank) ? o.state.rank.find(x => x.me) : null;
     const myW = sRank ? sRank.w + (o.pending || 0) : local.w;
     const myM = sRank ? sRank.m + (o.pending || 0) : local.m;
     const pace = GM.pace(myW, myM, GM.obsDays(o));
 
-    dot.dataset.t = pace.tier;
-    f('bMult').textContent = !o.cvPrompted && !GM.optedIn(o) ? '×—' : '×1.0';
-    f('bSub').textContent = !o.cvPrompted && !GM.optedIn(o) ? 'タップして開始' : `今日 ${n}回`;
+    const unconsented = !o.cvPrompted && !GM.optedIn(o);
+    renderMult(f('bMult'), 1, unconsented ? 'unconsented' : 'mode');
+    setNormalSub(n * 240, n);
     updateGuide(0);
-    countMult(f('heroMult'), 1, '回数のみで推定中（1回 = 標準 ×1.0）');
+    drawModeHead(1, unconsented ? 'unconsented' : 'mode', '1回あたり');
     f('guideNote').hidden = true;
 
     const showConsentPrompt = !GM.optedIn(o) && (!o.cvPrompted || showConsent);
@@ -2193,19 +2612,16 @@
     f('optInLink').hidden = GM.optedIn(o) || showConsentPrompt;
     f('optOutLink').hidden = true;
 
-    f('tWh').textContent = GM.fmt(tWh);
-    f('tCnt').textContent = `今日 ${n}回`;
-    f('tRange').hidden = true;
+    f('tWh').textContent = n > 0 ? '約' + GE.sig2(n * 240) : '0';
+    f('tCnt').textContent = `・${n}回`;
+    drawRangeBar(0, 0, 0);
     f('avgMultNote').hidden = true;
     f('tHeavy').hidden = true;
     f('modelWarn').hidden = true;
     f('modelUnkNote').hidden = true;
     f('teamGoalSec').hidden = true;
 
-    f('hy').textContent = h.yen;
-    f('ha').textContent = h.aircon;
-    f('hp').textContent = h.phone;
-    f('hl').textContent = h.led;
+    drawConversion(tWh, tWh, tWh);
     drawResource(tWh);
     drawWeekBars(Array.from({ length: 7 }, (_, i) => ((o.days || {})[GM.day(6 - i)] || 0) * GM.wh));
 
@@ -2234,15 +2650,13 @@
     }
   }
 
-  function pulse() {
-    badge.classList.add('up');
-    setTimeout(() => badge.classList.remove('up'), 240);
-  }
+  function pulse() { popBadge(); }
 
   listeners.add(next => {
     o = next;
     if (!(GM.e1Enabled(o) && !o.v1Fallback)) stop?.stopOutputWatchers?.();
     draw();
+    processLastDone(o.lastDone);
   });
 
   // 同一オリジンの他タブとの同期
@@ -2251,6 +2665,7 @@
       o = readAll();
       if (!(GM.e1Enabled(o) && !o.v1Fallback)) stop?.stopOutputWatchers?.();
       draw();
+      processLastDone(o.lastDone);
     }
   });
 
@@ -2263,15 +2678,21 @@
   function startWatcher() {
     return watchGemini(
     how => {
+      // v1/backup: 出力監視がないため送信時点で +0.24 Wh を確定表示する
+      gen.prevTodayMwh = genToday().w;
       addV1(1, how).then(() => flushV1());
-      pulse();
+      popBadge();
+      showChip(240, false);
+      f('live').textContent = 'この質問 約0.24 Wh';
     },
     {
       isOptedIn: () => GM.e1Enabled(o) && !o.v1Fallback,
       onAsk2: (eid, how, feat) => {
         handleAsk2({ eid, how, f: feat });
-        pulse();
       },
+      onGenStart: (eid, feat) => onGenStartUI(eid, feat),
+      onGenTick: (eid, chars) => onGenTickUI(eid, chars),
+      onGenEnd: (eid, info) => onGenEndUI(eid, info),
       onDone2: (eid, feat) => {
         handleDone2({ eid, f: feat });
       },
@@ -2281,7 +2702,7 @@
         if (nowMs - modeThrottle < 500) return;
         modeThrottle = nowMs;
         const mt = GM_DETECT.readModelAndThink(document);
-        if (mt.model !== lastMode.model || mt.think !== lastMode.think) {
+        if (mt.model !== lastMode.model || mt.think !== lastMode.think || mt.label !== lastMode.label || mt.via !== lastMode.via) {
           lastMode = mt;
           draw();
         }

@@ -68,6 +68,9 @@ var GM_DETECT = {
   parseModelAndThink(labelText, extraText) {
     const label = String(labelText || '');
     const extra = String(extraText || '');
+    // 元の表示名（空白整理して20文字まで）。表示専用で、feat・送信データには入れない
+    const dispLabel = label.replace(/[\s\u3000]+/g, ' ').trim().slice(0, 20);
+    let via = 'default'; // 'tool' | 'level' | 'keyword' | 'default'
     let model = 'unk';
     for (const [m, re] of GM_DETECT.MODEL_RULES) {
       if (re.test(label)) { model = m; break; }
@@ -75,19 +78,19 @@ var GM_DETECT = {
     // 1) ツール名（Deep Research / Deep Think）は周辺テキストからも拾う
     let think = 'unk';
     for (const [t, re] of GM_DETECT.THINK_RULES) {
-      if (re.test(label + ' ' + extra)) { think = t; break; }
+      if (re.test(label + ' ' + extra)) { think = t; via = 'tool'; break; }
     }
     // 2) ラベルのレベル表記（高・中・低 / High・Medium・Low）を周辺テキストより優先
     let explicitLevel = false;
     if (think === 'unk') {
       for (const [t, re] of GM_DETECT.LEVEL_RULES) {
-        if (re.test(label)) { think = t; explicitLevel = true; break; }
+        if (re.test(label)) { think = t; explicitLevel = true; via = 'level'; break; }
       }
     }
     // 3) ラベル内の思考キーワード
     if (think === 'unk' && !explicitLevel) {
       for (const [t, re] of GM_DETECT.LABEL_THINK_RULES) {
-        if (re.test(label)) { think = t; break; }
+        if (re.test(label)) { think = t; via = 'keyword'; break; }
       }
     }
     // 明示レベル（低/Low=unk）にはフォールバックを適用しない
@@ -95,7 +98,42 @@ var GM_DETECT = {
       if (model === 'flash') think = 'off';
       else if (model === 'pro') think = 'std';
     }
-    return { model, think };
+    return { model, think, label: dispLabel, via };
+  },
+
+  // 画面上の部品ラベルだけからモデル・思考レベルを読み取る（表示名は表示専用、送らない）
+  readModelAndThink(doc) {
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    if (!d) return GM_DETECT.parseModelAndThink('', '');
+    let label = '';
+    for (const sel of GM_DETECT.MODEL_SELECTORS) {
+      const el = d.querySelector(sel);
+      if (el && el.textContent && el.textContent.trim()) {
+        label = el.textContent.trim().slice(0, 80);
+        break;
+      }
+    }
+    // スマホ画面フォールバック: 既知セレクタで拾えない場合、画面上部の
+    // 短いボタン表示（例:「Neon 高」）からモデル名を含むものを探す
+    if (GM_DETECT.parseModelAndThink(label, '').model === 'unk') {
+      for (const el of d.querySelectorAll('button, [role="button"]')) {
+        if (el.closest && el.closest('#gemini-power-meter')) continue;
+        const t = el.textContent && el.textContent.trim();
+        if (!t || t.length > 30) continue;
+        const r = el.getBoundingClientRect && el.getBoundingClientRect();
+        if (r && (r.top < 0 || r.top > 240)) continue;
+        if (GM_DETECT.parseModelAndThink(t, '').model !== 'unk') { label = t; break; }
+      }
+    }
+    let extra = '';
+    for (const sel of GM_DETECT.TOOL_SELECTORS) {
+      for (const el of d.querySelectorAll(sel)) {
+        if (el.closest && el.closest('#gemini-power-meter')) continue;
+        const t = el.textContent && el.textContent.trim();
+        if (t && t.length <= 40) extra += ' ' + t;
+      }
+    }
+    return GM_DETECT.parseModelAndThink(label, extra);
   },
 
   // 回答要素から文字数（本文保持なし）・思考要素・生成画像（枚数・寸法）・動画（本数・秒数）を抽出
@@ -165,6 +203,9 @@ function watchGemini(onAsk, opts) {
   const isOptedIn = typeof opts.isOptedIn === 'function' ? opts.isOptedIn : () => false;
   const onAsk2 = typeof opts.onAsk2 === 'function' ? opts.onAsk2 : null;
   const onDone2 = typeof opts.onDone2 === 'function' ? opts.onDone2 : null;
+  const onGenStart = typeof opts.onGenStart === 'function' ? opts.onGenStart : null;
+  const onGenTick = typeof opts.onGenTick === 'function' ? opts.onGenTick : null;
+  const onGenEnd = typeof opts.onGenEnd === 'function' ? opts.onGenEnd : null;
 
   const count = s => document.querySelectorAll(s).length;
   const now = () => ({ u: count('user-query'), m: count('model-response'), path: location.pathname });
@@ -174,38 +215,7 @@ function watchGemini(onAsk, opts) {
     ? crypto.randomUUID()
     : 'e-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 
-  // 画面上の部品ラベルだけからモデル・思考レベルを読み取る（表示名そのものは送らない）
-  function readModelAndThink() {
-    let label = '';
-    for (const sel of GM_DETECT.MODEL_SELECTORS) {
-      const el = document.querySelector(sel);
-      if (el && el.textContent && el.textContent.trim()) {
-        label = el.textContent.trim().slice(0, 80);
-        break;
-      }
-    }
-    // スマホ画面フォールバック: 既知セレクタで拾えない場合、画面上部の
-    // 短いボタン表示（例:「Neon 高」）からモデル名を含むものを探す
-    if (GM_DETECT.parseModelAndThink(label, '').model === 'unk') {
-      for (const el of document.querySelectorAll('button, [role="button"]')) {
-        if (el.closest && el.closest('#gemini-power-meter')) continue;
-        const t = el.textContent && el.textContent.trim();
-        if (!t || t.length > 30) continue;
-        const r = el.getBoundingClientRect && el.getBoundingClientRect();
-        if (r && (r.top < 0 || r.top > 240)) continue;
-        if (GM_DETECT.parseModelAndThink(t, '').model !== 'unk') { label = t; break; }
-      }
-    }
-    let extra = '';
-    for (const sel of GM_DETECT.TOOL_SELECTORS) {
-      for (const el of document.querySelectorAll(sel)) {
-        if (el.closest && el.closest('#gemini-power-meter')) continue;
-        const t = el.textContent && el.textContent.trim();
-        if (t && t.length <= 40) extra += ' ' + t;
-      }
-    }
-    return GM_DETECT.parseModelAndThink(label, extra);
-  }
+  const readModelAndThink = () => GM_DETECT.readModelAndThink(document);
 
   function readFiles() {
     // 入れ子のプレビュー要素を二重に数えないよう、最外側の要素だけ数える（監査20261219 指摘15）
@@ -240,10 +250,16 @@ function watchGemini(onAsk, opts) {
     let lastInfo = null;
     let sawResponse = false;
 
+    let ended = false;
+    const endGen = partial => {
+      if (ended) return;
+      ended = true;
+      if (onGenEnd) onGenEnd(eid, { partial: !!partial });
+    };
     const finish = partial => {
       clearInterval(iv);
       activeWatchers.delete(stopWatch);
-      if (!isOptedIn()) return;
+      if (!isOptedIn()) { endGen(true); return; }
       const genMs = Math.max(0, Date.now() - startMs);
       const info = lastInfo || { outChars: null, images: 0, imageDims: [], videos: 0, videoSec: null, hasThought: false };
       const payload = {
@@ -258,10 +274,10 @@ function watchGemini(onAsk, opts) {
       if (info.hasThought && (initThink === 'unk' || initThink === 'off')) {
         payload.think = 'std';
       }
-      onDone2(eid, payload);
+      try { onDone2(eid, payload); } finally { endGen(partial); }
     };
 
-    const stopWatch = () => { clearInterval(iv); };
+    const stopWatch = () => { clearInterval(iv); endGen(true); };
     activeWatchers.add(stopWatch);
 
     const iv = setInterval(() => {
@@ -269,6 +285,7 @@ function watchGemini(onAsk, opts) {
       if (!isOptedIn()) {
         clearInterval(iv);
         activeWatchers.delete(stopWatch);
+        endGen(true);
         return;
       }
       // 別の会話へ移動したら打ち切り
@@ -293,6 +310,7 @@ function watchGemini(onAsk, opts) {
       if (target) {
         const info = GM_DETECT.inspectResponse(target);
         lastInfo = info;
+        if (onGenTick && info.outChars) onGenTick(eid, info.outChars);
         const sig = `${info.outChars ? info.outChars.ja : -1}:${info.outChars ? info.outChars.other : -1}:${info.images}:${info.videos}`;
         if (sig === lastSig && (info.outChars !== null || info.images > 0 || info.videos > 0)) {
           if (!stopping) stableSec++;
@@ -348,12 +366,21 @@ function watchGemini(onAsk, opts) {
     if (isOptedIn() && onAsk2 && typeof GE !== 'undefined') {
       const eid = makeEid();
       const isBackup = how === 'backup';
-      const f = isBackup
-        ? { model: 'unk', think: 'unk', inChars: null, files: 0, backup: true }
-        : (snap && snap.feat ? snap.feat : { ...readModelAndThink(), inChars: null, files: readFiles() });
+      let f;
+      if (isBackup) {
+        f = { model: 'unk', think: 'unk', inChars: null, files: 0, backup: true };
+      } else if (snap && snap.feat) {
+        f = snap.feat;
+      } else {
+        const mt = readModelAndThink();
+        f = { model: mt.model, think: mt.think, inChars: null, files: readFiles() };
+      }
       onAsk2(eid, how, f);
+      if (onGenStart) onGenStart(eid, { model: f.model, think: f.think, backup: isBackup });
       if (!isBackup) {
         startOutputWatch(eid, snap ? snap.m : count('model-response'), snap ? snap.path : location.pathname, f.think);
+      } else if (onGenEnd) {
+        onGenEnd(eid, { partial: false, backup: true });
       }
       return;
     }

@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>Gemini電力メーター</title><style>
-:root{--glass:#fbfaf7;--ink:#23211c;--sub:#6d6a5e;--line:rgba(35,33,28,.10);--brass:#c9a227;--leaf:#4a7c59;--card:rgba(35,33,28,.045)}
-@media(prefers-color-scheme:dark){:root{--glass:#1c1e22;--ink:#ece9e0;--sub:#a8a496;--line:rgba(236,233,224,.12);--brass:#e3c04a;--leaf:#7fb08c;--card:rgba(236,233,224,.06)}}
+:root{--sun:#FFD43B;--sun-edge:#E0B400;--sun-ink:#1F1A08;--paper:#FFFBEA;--glass:var(--paper);--ink:#22201A;--sub:#6B6450;--line:rgba(34,32,26,.12);--leaf:#2F7D4F;--leaf-soft:#E3F1E6;--amber:#B7791F;--brass:var(--amber);--gauge:linear-gradient(90deg,#7CCB93 0%,#FFD43B 50%,#E8A33A 100%);--card:rgba(34,32,26,.05)}
+@media(prefers-color-scheme:dark){:root{--sun:#2B2612;--sun-edge:#F5C518;--sun-ink:#FFE58A;--paper:#1B1A15;--ink:#F1ECDD;--sub:#B3AB93;--line:rgba(241,236,221,.14);--leaf:#7CCB93;--leaf-soft:rgba(124,203,147,.12);--amber:#F0B35A;--gauge:linear-gradient(90deg,#5FAF7A 0%,#E9C23A 50%,#E39A3A 100%);--card:rgba(241,236,221,.06)}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;width:380px;font:14px/1.55 "Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;color:var(--ink);background:var(--glass)}
 header{padding:16px 16px 4px;display:flex;justify-content:space-between;align-items:flex-end;gap:8px}
@@ -13,6 +13,9 @@ h2{font-size:13px;letter-spacing:.04em;margin:0}
 p{margin:0}
 .s{color:var(--sub);font-size:12.5px;line-height:1.5}
 .er{font-weight:700;font-size:13px;margin-bottom:10px}
+.conv-note{font-size:10.5px;color:var(--sub);line-height:1.5;margin-top:6px}
+dd small{display:block;font-size:11px;font-weight:400;color:var(--sub);margin-top:2px}
+.eco{background:var(--leaf-soft);color:var(--leaf);border-radius:14px;padding:10px 12px;margin-top:8px;font-size:12px;line-height:1.5}
 .warn{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:12.5px;line-height:1.5;margin-top:6px;color:var(--sub)}
 .heavy{background:var(--card);border-radius:12px;padding:7px 10px;font-size:13px;font-weight:700;display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-variant-numeric:tabular-nums}
 .consent{background:var(--card);border-radius:14px;padding:12px;margin-bottom:12px;display:grid;gap:8px;font-size:12.5px;line-height:1.6}
@@ -79,14 +82,18 @@ a{color:inherit}
     <h2>今日の電力を家の電気にすると</h2>
     <p class="s" id="range" hidden></p>
     <div class="heavy" id="heavy" hidden><span>画像・動画（別枠）</span><span id="heavyVal"></span></div>
-    <p class="warn" id="modelWarn" hidden>モデルを読み取れていません。推定の幅が広がっています</p>
-    <p class="s" id="modelUnk" hidden></p>
     <dl>
-      <div class="y"><dt>電気代</dt><dd id="hy"></dd></div>
-      <div><dt>エアコン</dt><dd id="ha"></dd></div>
-      <div><dt>スマホの充電</dt><dd id="hp"></dd></div>
-      <div><dt>照明（LED電球1個）</dt><dd id="hl"></dd></div>
+      <div><dt>スマホの充電</dt><dd><span id="hp"></span><small id="hpSub" hidden></small></dd></div>
+      <div class="y"><dt>電気代</dt><dd><span id="hy"></span><small id="hySub" hidden></small></dd></div>
     </dl>
+    <p class="conv-note">スマホ1回分 = 15 Wh（一般的なスマホ電池の容量。充電ロスは含めない）。データセンター側の推定で、端末の電池は減りません。</p>
+    <details>
+      <summary>くわしく</summary>
+      <p class="s" id="avgMult"></p>
+      <p class="s" id="ha"></p>
+      <p class="s" id="hl"></p>
+      <p class="s" id="modelUnk" hidden></p>
+    </details>
   </section>
   <p class="er" id="err" role="alert" hidden></p>
 
@@ -143,8 +150,8 @@ a{color:inherit}
   <details>
     <summary>この数値について</summary>
     <ul class="about-list">
-      <li>表示する Wh は相対的な目安で、実測値ではありません。標準的な質問（Flash・思考なし）を Google 公表の中央値 0.24 Wh に合わせています。</li>
-      <li>モデル係数（Lite 0.5 / Flash 1.0 / Pro 3.0 / 不明 0.8）、出力は入力の25倍の重み、思考トークンは固定値（標準 1,000 / 深い思考 4,000 / Deep Research 20,000）で推定しています。</li>
+      <li>表示する Wh は相対的な目安で、実測値ではありません。軽い質問（Flash・思考なし・短い質問1回）を Google 公表の中央値 0.24 Wh に合わせ、倍率は「軽い質問の○倍」で表示しています。</li>
+      <li>モデル係数（Lite 0.5 / Flash 1.0 / Pro 3.0 / 不明 0.8）、出力は入力の25倍の重み、思考トークンは固定値（思考レベル中 1,000 / 高 4,000 / Deep Research 20,000）で推定しています。</li>
       <li>文字数は日本語 約1文字=1トークン、その他 約4文字=1トークンで換算し、画像・動画生成はランキング外の別枠で表示します。</li>
       <li>基準値（E_base）は記録開始の翌日から14日間（利用日5日・20回以上、不足時は最長28日）の1利用日あたり推定Whで固定します。</li>
       <li>回数だけの旧データとは中身と単位が異なるため、新しい推定式では旧データを基準に使わず、改めて14日間で基準をつくります。</li>

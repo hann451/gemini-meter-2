@@ -4,6 +4,37 @@ let showConsent = false;
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 const send = async (k, d = {}) => { const r = await chrome.runtime.sendMessage({ k, ...d }); if (r?.error) throw Error(r.error); };
 const fmtPctDiff = r => r > 0 ? `−${r}%` : r === 0 ? '±0%' : `+${-r}%`;
+// 倍率の言葉表示（content.js の multWords と同一仕様。design-uiux-v2 §1）
+const multWords = (m, unknownAvg) => {
+  if (!(m > 0)) return unknownAvg ? '今日の平均 —' : '—';
+  if (unknownAvg) return '今日の平均 ' + (m < 10 ? m.toFixed(1) : String(Math.round(m))) + '倍';
+  if (m < 1.5) return '軽い質問なみ';
+  if (m < 10) return '軽い質問の' + m.toFixed(1) + '倍';
+  return '軽い質問の' + Math.round(m) + '倍';
+};
+const BASE_MWH = 241;
+const pw = ratio => (typeof phoneWords === 'function' ? phoneWords(ratio) : homeOf(ratio * 15, o.rate).phone);
+// 換算はスマホ＋電気代の2つ。幅で換算し言葉で丸める（§3）。エアコン/LEDは「くわしく」
+function drawConv(tWh, loWh, hiWh) {
+  const h = homeOf(tWh, o.rate);
+  const words = pw(tWh / 15);
+  $('hp').textContent = words.startsWith('約') ? words : 'およそ' + words;
+  let hpSub = '';
+  if (typeof homeRange === 'function' && hiWh > loWh) {
+    const r = homeRange(loWh, hiWh);
+    if (r.phoneLo !== r.phoneHi) hpSub = '（' + r.phone + '）';
+    if (r.wide) hpSub = '幅が大きい推定です' + (hpSub ? ' ' + hpSub : '');
+  }
+  $('hpSub').textContent = hpSub;
+  $('hpSub').hidden = !hpSub;
+  $('hy').textContent = '約' + h.yen;
+  let hySub = '';
+  if (hiWh > loWh) hySub = `（${homeOf(loWh, o.rate).yen.replace(/円$/, '')}〜${homeOf(hiWh, o.rate).yen}）`;
+  $('hySub').textContent = hySub;
+  $('hySub').hidden = !hySub;
+  $('ha').textContent = `エアコン（500W）: ${h.aircon}`;
+  $('hl').textContent = `照明（LED 8W）: ${h.led}`;
+}
 
 function cmpMessageV1(me, count, rate) {
   const solo = count <= 1 ? ' ほかの方にもこの拡張機能を使ってもらうと、チームでの記録も見られます。' : '';
@@ -20,8 +51,7 @@ function cmpMessageV1(me, count, rate) {
   const pct = Math.abs(p.improvePct);
   const diffWh = Math.abs(p.base - me.w) * GM.wh;
   if (p.improvePct >= 5) {
-    const h = homeOf(diffWh, rate);
-    return `自分の前のペース（週平均 ${baseStr}回）より ${pct}% スリムです（${GM.fmt(diffWh)} Wh・スマホ充電 ${h.phone} ぶん軽くなりました）。` + solo;
+    return `自分の前のペース（週平均 ${baseStr}回）より ${pct}% スリムです（${GM.fmt(diffWh)} Wh・スマホの充電${pw(diffWh / 15)}ぶん軽くなりました）。` + solo;
   }
   if (p.improvePct >= -10) {
     return `自分の前のペース（週平均 ${baseStr}回）とほぼ同じ安定ペースです（今週 ${me.w}回・${GM.fmt(myWh)} Wh）。` + solo;
@@ -54,7 +84,7 @@ function drawE1() {
   const on = !!o.me;
 
   $('hdrLabel').textContent = '今日の消費電力（推定）';
-  $('wh').textContent = td.w > 0 ? '約' + GE.sig2(td.w) : '0';
+  $('wh').textContent = td.w > 0 ? '約' + (td.lo > 0 && td.hi / td.lo >= 10 ? String(Number((td.w / 1000).toPrecision(1))) : GE.sig2(td.w)) : '0';
   $('cnt').textContent = '質問 ' + td.c + '回';
   $('ex').textContent = `CO2 約${GM.sig2Val(GM.co2FromWh(tWh))} g・水 約${GM.sig2Val(GM.waterFromWh(tWh))} mL（推定）`;
 
@@ -62,12 +92,14 @@ function drawE1() {
   $('range').textContent = td.c > 0 ? `推定の幅 ${GE.sig2(td.lo)}〜${GE.sig2(td.hi)} Wh` : '';
   $('heavy').hidden = !(td.h > 0);
   $('heavyVal').textContent = td.h > 0 ? `約${GE.sig2(td.h)} Wh` : '';
-  $('modelWarn').hidden = !(wk.c > 0 && wk.modelUnkRate >= 0.5);
   $('modelUnk').hidden = !(wk.modelUnk > 0);
-  $('modelUnk').textContent = wk.modelUnk > 0 ? `この7日間でモデルを読み取れなかった回: ${wk.modelUnk}回` : '';
+  $('modelUnk').textContent = wk.modelUnk > 0 ? `この7日間のうち ${wk.modelUnk}回はモデルが分からず、幅を広めに計算しました` : '';
+  const avgMult = td.c > 0 ? (td.w / td.c) / BASE_MWH : 0;
+  $('avgMult').textContent = avgMult > 0
+    ? `今日の平均倍率: ${multWords(avgMult)}（1回あたり約${GE.sig2(td.w / td.c)} Wh）`
+    : '今日の平均倍率: まだ記録がありません';
 
-  const a = homeOf(tWh, o.rate);
-  $('hy').textContent = a.yen; $('ha').textContent = a.aircon; $('hp').textContent = a.phone; $('hl').textContent = a.led;
+  drawConv(tWh, td.lo / 1000, td.hi / 1000);
 
   showConsent = false;
   $('consent').hidden = true;
@@ -174,12 +206,11 @@ function drawV1() {
 
   $('range').hidden = true;
   $('heavy').hidden = true;
-  $('modelWarn').hidden = true;
   $('modelUnk').hidden = true;
+  $('avgMult').textContent = '今日の平均倍率: 軽い質問なみ（回数のみで推定中）';
   $('teamGoal').hidden = true;
 
-  const a = homeOf(n * GM.wh, o.rate);
-  $('hy').textContent = a.yen; $('ha').textContent = a.aircon; $('hp').textContent = a.phone; $('hl').textContent = a.led;
+  drawConv(n * GM.wh, n * GM.wh, n * GM.wh);
 
   const showConsentPrompt = !GM.optedIn(o) && (!o.cvPrompted || showConsent);
   $('consent').hidden = !showConsentPrompt;

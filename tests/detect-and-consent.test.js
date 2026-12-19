@@ -10,38 +10,38 @@ const { GM_DETECT, watchGemini } = require('../extension/detect.js');
 
 describe('detect.js 監査修正 (指摘6・指摘7・同意取消時の監視停止)', () => {
   it('指摘7: モデル判定は表示名(labelText)のみを使い、extraTextの文字が混ざらない', () => {
-    assert.deepEqual(GM_DETECT.parseModelAndThink('', 'Pro'), { model: 'unk', think: 'unk' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('', 'ライトモード'), { model: 'unk', think: 'unk' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('', '高速ツール'), { model: 'unk', think: 'unk' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Flash', 'Pro ツール'), { model: 'flash', think: 'off' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Flash', 'ライトテーマ'), { model: 'flash', think: 'off' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Flash', 'Deep Research Pro'), { model: 'flash', think: 'research' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('', 'Deep Think ライト'), { model: 'unk', think: 'high' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Pro', '思考ツール'), { model: 'pro', think: 'std' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('', 'Pro'), { model: 'unk', think: 'unk', label: '', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('', 'ライトモード'), { model: 'unk', think: 'unk', label: '', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('', '高速ツール'), { model: 'unk', think: 'unk', label: '', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Flash', 'Pro ツール'), { model: 'flash', think: 'off', label: 'Gemini 2.5 Flash', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Flash', 'ライトテーマ'), { model: 'flash', think: 'off', label: 'Gemini 2.5 Flash', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Gemini 2.5 Flash', 'Deep Research Pro'), { model: 'flash', think: 'research', label: 'Gemini 2.5 Flash', via: 'tool' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('', 'Deep Think ライト'), { model: 'unk', think: 'high', label: '', via: 'tool' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Pro', '思考ツール'), { model: 'pro', think: 'std', label: 'Pro', via: 'default' });
   });
 
   it('スマホ画面の「Neon 高」等のモデル名＋思考レベル漢字を判定できる', () => {
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon 高', ''), { model: 'pro', think: 'high' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Hydrogen 低', ''), { model: 'flash', think: 'unk' }); // 指摘3: 低→unk
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Carbon 中', ''), { model: 'pro', think: 'std' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon 高', ''), { model: 'pro', think: 'high', label: 'Neon 高', via: 'level' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Hydrogen 低', ''), { model: 'flash', think: 'unk', label: 'Hydrogen 低', via: 'level' }); // 指摘3: 低→unk
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Carbon 中', ''), { model: 'pro', think: 'std', label: 'Carbon 中', via: 'level' });
     // 監査20261219 指摘1: 英語レベル表記
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon High', ''), { model: 'pro', think: 'high' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon Medium', ''), { model: 'pro', think: 'std' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon Low', ''), { model: 'pro', think: 'unk' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon Extra High', ''), { model: 'pro', think: 'high' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon High', ''), { model: 'pro', think: 'high', label: 'Neon High', via: 'level' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon Medium', ''), { model: 'pro', think: 'std', label: 'Neon Medium', via: 'level' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon Low', ''), { model: 'pro', think: 'unk', label: 'Neon Low', via: 'level' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon Extra High', ''), { model: 'pro', think: 'high', label: 'Neon Extra High', via: 'level' });
     // 指摘2: ラベル漢字が周辺テキストの「思考」より優先
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon 高', 'Thinking'), { model: 'pro', think: 'high' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Hydrogen 低', '思考プロセスを表示'), { model: 'flash', think: 'unk' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Hydrogen', '思考プロセスを表示'), { model: 'flash', think: 'off' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon 高', 'Thinking'), { model: 'pro', think: 'high', label: 'Neon 高', via: 'level' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Hydrogen 低', '思考プロセスを表示'), { model: 'flash', think: 'unk', label: 'Hydrogen 低', via: 'level' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Hydrogen', '思考プロセスを表示'), { model: 'flash', think: 'off', label: 'Hydrogen', via: 'default' });
     // 指摘5: 区切りなし・括弧
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon高', ''), { model: 'pro', think: 'high' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon（高）', ''), { model: 'pro', think: 'high' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon　高', ''), { model: 'pro', think: 'high' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon高', ''), { model: 'pro', think: 'high', label: 'Neon高', via: 'level' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon（高）', ''), { model: 'pro', think: 'high', label: 'Neon（高）', via: 'level' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon　高', ''), { model: 'pro', think: 'high', label: 'Neon 高', via: 'level' });
     // 指摘4: pro でレベル不明なら std
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Carbon', ''), { model: 'pro', think: 'std' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Argon', ''), { model: 'pro', think: 'std' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('高速', ''), { model: 'flash', think: 'off' });
-    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon', '高'), { model: 'pro', think: 'std' }); // extraの漢字は使わず pro不明→std
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Carbon', ''), { model: 'pro', think: 'std', label: 'Carbon', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Argon', ''), { model: 'pro', think: 'std', label: 'Argon', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('高速', ''), { model: 'flash', think: 'off', label: '高速', via: 'default' });
+    assert.deepEqual(GM_DETECT.parseModelAndThink('Neon', '高'), { model: 'pro', think: 'std', label: 'Neon', via: 'default' }); // extraの漢字は使わず pro不明→std
   });
 
   it('指摘6: 生成物専用セレクタのみ数え、汎用 img / video や不明セレクタは数えない', () => {

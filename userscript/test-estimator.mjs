@@ -147,29 +147,29 @@ check('GM_DETECT.parseModelAndThink() が extension/detect.js と一致', () => 
     ['', '']
   ];
   for (const [label, extra] of pairs) {
-    assert.deepEqual(
-      plain(us.GM_DETECT.parseModelAndThink(label, extra)),
-      extDetect.parseModelAndThink(label, extra)
-    );
+    const got = plain(us.GM_DETECT.parseModelAndThink(label, extra));
+    const ext = extDetect.parseModelAndThink(label, extra);
+    assert.equal(got.model, ext.model, `model: ${label}`);
+    assert.equal(got.think, ext.think, `think: ${label}`);
   }
 });
 
 check('スマホ画面の「モデル名＋思考レベル漢字」を判定できる', () => {
   const P = us.GM_DETECT.parseModelAndThink;
-  assert.deepEqual(plain(P('Neon 高', '')), { model: 'pro', think: 'high' });
-  assert.deepEqual(plain(P('Hydrogen 低', '')), { model: 'flash', think: 'unk' });
-  assert.deepEqual(plain(P('Carbon 中', '')), { model: 'pro', think: 'std' });
-  assert.deepEqual(plain(P('Neon', '')), { model: 'pro', think: 'std' });
+  assert.deepEqual(plain(P('Neon 高', '')), { model: 'pro', think: 'high', label: 'Neon 高', via: 'level' });
+  assert.deepEqual(plain(P('Hydrogen 低', '')), { model: 'flash', think: 'unk', label: 'Hydrogen 低', via: 'level' });
+  assert.deepEqual(plain(P('Carbon 中', '')), { model: 'pro', think: 'std', label: 'Carbon 中', via: 'level' });
+  assert.deepEqual(plain(P('Neon', '')), { model: 'pro', think: 'std', label: 'Neon', via: 'default' });
   // 「高速」の高に誤反応しない
-  assert.deepEqual(plain(P('高速', '')), { model: 'flash', think: 'off' });
+  assert.deepEqual(plain(P('高速', '')), { model: 'flash', think: 'off', label: '高速', via: 'default' });
   // extraText の漢字レベルでは判定しない
-  assert.deepEqual(plain(P('Neon', '高')), { model: 'pro', think: 'std' });
+  assert.deepEqual(plain(P('Neon', '高')), { model: 'pro', think: 'std', label: 'Neon', via: 'default' });
   // 監査20261219 指摘1・2・5
-  assert.deepEqual(plain(P('Neon High', '')), { model: 'pro', think: 'high' });
-  assert.deepEqual(plain(P('Neon Low', '')), { model: 'pro', think: 'unk' });
-  assert.deepEqual(plain(P('Neon 高', 'Thinking')), { model: 'pro', think: 'high' });
-  assert.deepEqual(plain(P('Neon高', '')), { model: 'pro', think: 'high' });
-  assert.deepEqual(plain(P('Neon（高）', '')), { model: 'pro', think: 'high' });
+  assert.deepEqual(plain(P('Neon High', '')), { model: 'pro', think: 'high', label: 'Neon High', via: 'level' });
+  assert.deepEqual(plain(P('Neon Low', '')), { model: 'pro', think: 'unk', label: 'Neon Low', via: 'level' });
+  assert.deepEqual(plain(P('Neon 高', 'Thinking')), { model: 'pro', think: 'high', label: 'Neon 高', via: 'level' });
+  assert.deepEqual(plain(P('Neon高', '')), { model: 'pro', think: 'high', label: 'Neon高', via: 'level' });
+  assert.deepEqual(plain(P('Neon（高）', '')), { model: 'pro', think: 'high', label: 'Neon（高）', via: 'level' });
 });
 
 check('GAS API URL が extension/common.js と一致し chrome.* API 未使用', () => {
@@ -207,8 +207,8 @@ check('buildSealedBatch() が apps-script/Code.gs validateBatch_ の制約を満
 });
 
 // 7. 設計（design-userscript-claude.md / design-userscript-swarm.md）準拠の確認
-check('メタデータ: @inject-into content / @noframes / GM @grant 4件 / version 2.4.0.1', () => {
-  assert.match(usSource, /^\/\/ @version\s+2\.4\.0\.1$/m);
+check('メタデータ: @inject-into content / @noframes / GM @grant 4件 / version 2.5.0', () => {
+  assert.match(usSource, /^\/\/ @version\s+2\.5\.0$/m);
   assert.match(usSource, /^\/\/ @inject-into\s+content$/m);
   assert.match(usSource, /^\/\/ @noframes$/m);
   for (const g of ['GM.getValue', 'GM.setValue', 'GM.deleteValue', 'GM.xmlHttpRequest']) {
@@ -257,5 +257,92 @@ check('移行コード入力欄は type=password で保存後はマスク表示'
   assert.match(usSource, /type="password" data-f="linkInput"/);
   assert.match(usSource, /連携コード：••••••••（保存済み/);
 });
+
+// 8. UI再設計 v2（design-uiux-v2-claude.md §1・§3・§5・§6）
+check('v2: parseModelAndThink が label/via を返し、modeLabel に Deep Think が混ざらない', () => {
+  const P = us.GM_DETECT.parseModelAndThink;
+  assert.deepEqual(plain(P('Neon 高', '')), { model: 'pro', think: 'high', label: 'Neon 高', via: 'level' });
+  assert.equal(us.modeLabel(P('Neon 高', '')), 'Neon 高');
+  assert.equal(us.modeLabel({ model: 'pro', think: 'high', label: '', via: 'level' }), 'Pro・思考レベル 高');
+  assert.equal(us.modeLabel({ model: 'pro', think: 'high', label: '', via: 'default' }).includes('Deep Think'), false);
+  // Deep Think はツール選択時だけ
+  assert.equal(P('Pro', 'Deep Think').via, 'tool');
+  assert.equal(us.modeLabel({ model: 'pro', think: 'high', label: '', via: 'tool' }), 'Pro・Deep Think');
+  // label は空白整理して20文字まで
+  assert.equal(P('  Neon   高  ', '').label, 'Neon 高');
+  assert.equal(P('Neon Neon Neon Neon Neon 高', '').label.length, 20);
+});
+
+check('v2: feat に label/via が入らない（表示名を記録・送信しない）', () => {
+  const mt = us.GM_DETECT.parseModelAndThink('Neon 高', '');
+  const feat = plain(us.buildFeat(mt, { ja: 10, other: 0 }, 1));
+  assert.deepEqual(feat, { model: 'pro', think: 'high', inChars: { ja: 10, other: 0 }, files: 1 });
+  assert.equal('label' in feat, false);
+  assert.equal('via' in feat, false);
+  assert.equal(usSource.includes('...GM_DETECT.readModelAndThink'), false, '展開代入で label を混ぜないこと');
+});
+
+check('v2: multWords の表示ルール（§1）', () => {
+  assert.equal(us.multWords(0, 'unconsented'), 'タップして計測を開始');
+  assert.equal(us.multWords(1), '軽い質問なみ');
+  assert.equal(us.multWords(1.49), '軽い質問なみ');
+  assert.equal(us.multWords(1.5), '軽い質問の1.5倍');
+  assert.equal(us.multWords(3.24), '軽い質問の3.2倍');
+  assert.equal(us.multWords(9.99), '軽い質問の10.0倍');
+  assert.equal(us.multWords(10), '軽い質問の10倍');
+  assert.equal(us.multWords(22.6), '軽い質問の23倍');
+  assert.equal(us.multWords(15, 'unknown'), '今日の平均 15倍');
+});
+
+check('v2: phoneWords の境界値（0.1/0.35/0.65/1.3）と homeRange', () => {
+  assert.equal(us.phoneWords(0), '1割未満');
+  assert.equal(us.phoneWords(0.099), '1割未満');
+  assert.equal(us.phoneWords(0.1), '4分の1ほど');
+  assert.equal(us.phoneWords(0.349), '4分の1ほど');
+  assert.equal(us.phoneWords(0.35), '半分ほど');
+  assert.equal(us.phoneWords(0.649), '半分ほど');
+  assert.equal(us.phoneWords(0.65), '1回分ほど');
+  assert.equal(us.phoneWords(1.299), '1回分ほど');
+  assert.equal(us.phoneWords(1.3), '約1回分');
+  assert.equal(us.phoneWords(2.67), '約3回分');
+  const hr = us.homeRange(0.96, 40);
+  assert.equal(hr.phoneLo, '1割未満');
+  assert.equal(hr.phoneHi, '約3回分');
+  assert.equal(hr.wide, true);
+  assert.equal(us.homeRange(5, 9).wide, false);
+});
+
+check('v2: 手動記録だけの週は modelUnkRate が 0', () => {
+  const today = us.GM.jstDay(0);
+  const manualOnly = { ed: { [today]: { c: 3, w: 720, lo: 0, hi: 0, h: 0, man: 3, qm: [3, 3, 3, 3] } } };
+  const wk = us.GM.weekE1(manualOnly);
+  assert.equal(wk.modelUnk, 0);
+  assert.equal(wk.modelUnkRate, 0);
+  const mixed = { ed: { [today]: { c: 5, w: 2000, lo: 0, hi: 0, h: 0, man: 2, qm: [4, 0, 0, 0] } } };
+  assert.equal(us.GM.weekE1(mixed).modelUnk, 2);
+});
+
+check('v2: 生成中表示は単調増加で [lo,hi] を超えない', () => {
+  let v = 700;
+  for (let t = 0; t <= 60000; t += 70) {
+    const next = us.nextGenValue(v, 700, 20000, t, Math.random(), 0);
+    assert.ok(next >= v, `減らないこと t=${t}`);
+    assert.ok(next <= 20000, 'hi を超えないこと');
+    v = next;
+  }
+  assert.equal(us.nextGenValue(20000, 700, 20000, 1000, 0.5, 0), 20000);
+  // 途中推定 center が低くても表示は戻らない
+  assert.ok(us.nextGenValue(5000, 700, 20000, 1000, 0, 1000) >= 5000);
+});
+
+check('v2: 生成フックと lastDone の配線がある', () => {
+  assert.match(usSource, /onGenStart: \(eid, feat\) => onGenStartUI\(eid, feat\)/);
+  assert.match(usSource, /onGenEnd: \(eid, info\) => onGenEndUI\(eid, info\)/);
+  assert.match(usSource, /onGenTick: \(eid, chars\) => onGenTickUI\(eid, chars\)/);
+  assert.match(usSource, /lastDone: \{ eid: m\.eid, w: finalEst\.w, partial: !!fin\.partial, t: Date\.now\(\) \}/);
+  // finish と同意取消の経路で必ず onGenEnd（endGenOnce）
+  assert.ok((usSource.match(/endGenOnce\(/g) || []).length >= 4);
+});
+
 
 console.log(`\nAll ${passed} checks passed.`);

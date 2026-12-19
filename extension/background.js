@@ -221,7 +221,8 @@ async function handleDone2(m) {
     }
 
     delete ev[m.eid];
-    await db.set({ ev, ed, acc, last: Date.now() });
+    const lastDone = { eid: m.eid, w: finalEst.w, partial: !!fin.partial, t: Date.now() };
+    await db.set({ ev, ed, acc, last: Date.now(), lastDone });
     await badge();
   });
 }

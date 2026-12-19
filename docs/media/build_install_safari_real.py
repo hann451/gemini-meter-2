@@ -28,7 +28,7 @@ CS=100//FPS                     # 1フレームの表示時間(1/100秒単位)�
 assert 100%FPS==0, "GIFの表示時間は1/100秒単位。FPSは100の約数(25/20/50)にする"
 DIFF_LEVEL=12                   # 画素差がこれ以下は圧縮ノイズとみなす(0-255)
 DIFF_PIXELS=40                  # 変化画素がこれ以下なら静止扱い(ポインター区間は対象外)
-SOFT_MB,HARD_MB=16,25           # 目標容量 / 上限
+SOFT_MB,HARD_MB=15,15           # 目標容量 / 上限
 # (palettegen, paletteuse) 品質の高い順。SOFT以下になった最初の設定を採用
 LADDER=[("max_colors=256","dither=bayer:bayer_scale=2:diff_mode=rectangle"),
         ("max_colors=256","dither=bayer:bayer_scale=3:diff_mode=rectangle"),
@@ -75,6 +75,13 @@ def screen_xy(u,v):
     """収録内容上の正規化座標(u,v)をキャンバス座標へ。ポインター共通。"""
     return CONTENT_X+u*CW, CONTENT_Y+v*CH
 
+def src_uv(x,y):
+    """元動画(720x1560)のピクセル座標 -> 収録内容の正規化座標(u,v)。
+    u = (x-CROP[0])/CROP_W = x/720
+    v = (y-CROP[1])/CROP_H = (y-100)/1330
+    キャンバス上は screen_xy(u,v) = (CONTENT_X+u*CW, CONTENT_Y+v*CH)。"""
+    return (x-CROP[0])/CROP_W, (y-CROP[1])/CROP_H
+
 STEPS=[
  "1. Userscriptsアプリを入れる",
  "2. GitHubで userscript フォルダを開く",
@@ -99,23 +106,73 @@ SCENES=[
  (VID_B7,10.6,13.3,1.3,5,"同意すると計測スタート（Neon高・約23倍）",False),
 ]
 
+def src_p(i,t):
+    """元動画の時刻 t(秒) -> 場面 i の進行度。extract() は -ss start -t (end-start) に
+    setpts=PTS/speed を掛けるので、元動画 start+(end-start)*speed までが進行度0→1に対応する。
+    p = (t-start)/((end-start)*speed)"""
+    _,s0,e0,sp,*_=SCENES[i]
+    return (t-s0)/((e0-s0)*sp)
+
+# タップ地点: 元動画(720x1560)の実測ピクセル座標
+CLOUD=src_uv(310,410)          # App Store クラウドDLアイコン
+FOLDER=src_uv(167,1186)        # GitHub userscript フォルダ行
+FILE=src_uv(200,930)           # gemini-meter.user.js 行
+DOTS=src_uv(690,458)           # 「...」メニュー
+DOWNLOAD=src_uv(272,316)       # メニュー内 Download
+DIALOG=src_uv(556,886)         # ダウンロード確認「ダウンロード」
+DLROW=src_uv(282,282)          # ダウンロード一覧の行
+US_FOLDER=src_uv(128,476)      # このiPhone内 Userscriptsフォルダ
+SAVE=src_uv(632,178)           # 「保存」
+TITLE=src_uv(336,148)          # ファイル名タイトル
+MENU_US=src_uv(216,814)        # Safariメニュー内 Userscripts
+ALWAYS=src_uv(360,981)         # 「常に許可...」
+SITE=src_uv(360,896)           # 「このウェブサイトで常に許可」
+BADGE=src_uv(525,450)          # 右上バッジ
+CHECK=src_uv(640,806)          # 同意チェック
+AGREE=src_uv(304,988)          # 同意ボタン
+
 # 各場面のポインター軌跡 (進行度, 横位置, 縦位置) とタップ時刻(進行度)
 # 横・縦は収録内容(CROP後)に対する正規化座標。screen_xy()で変換する。
+# タップは到達して静止してから押す（到達キー < タップ）。src_p() の引数は元動画の実測タップ時刻。
 POINTERS=[
- ([(0,.50,.45),(.55,.36,.17),(1,.36,.17)],[.70]),                                   # 0 App Store: クラウドDLアイコン（実測中心に修正）
- ([(0,.30,.30),(.30,.14,.80),(1,.14,.80)],[.35]),                                   # 1 userscript フォルダ行（speed1.5: 到着.30・タップ.35）
- ([(0,.18,.74),(.30,.24,.59),(1,.24,.59)],[.35]),                                   # 2 gemini-meter.user.js 行（speed1.5: 到着.30・タップ.35、ハイライト前に押す）
- ([(0,.75,.38),(.07,.94,.24),(.13,.94,.24),(.25,.24,.14),(.34,.24,.14),(.52,.88,.57),(1,.88,.57)],[.095,.30,.57]),  # 3 「...」→Download(到着.25・静止〜.34・タップ.30)→ダウンロード(到着.52・タップ.57)（9.2-13.4, speed1.5）
- ([(0,.70,.45),(.45,.35,.14),(1,.35,.14)],[.60]),                                   # 4 ダウンロード一覧の行(1タップ)
- ([(0,.35,.20),(.60,.17,.26),(1,.17,.26)],[.78]),                                   # 5 Userscriptsフォルダアイコン
- ([(0,.30,.30),(.60,.91,.035),(1,.91,.035)],[.82]),                                 # 6 「保存」
- ([(0,.80,.12),(.50,.50,.035),(1,.50,.035)],[.65]),                                 # 7 ファイル名タイトル
- ([(0,.60,.15),(.65,.42,.53),(1,.42,.53)],[.85]),                                   # 8 メニュー内 Userscripts
- ([(0,.42,.53),(.55,.50,.64),(1,.50,.64)],[.78]),                                   # 9 「常に許可...」
- ([(0,.50,.64),(.35,.50,.58),(.60,.50,.58),(.85,.83,.24),(1,.83,.24)],[.50,.90]),   # 10 このウェブサイトで常に許可→バッジ
- ([(0,.83,.24),(.14,.96,.53),(.22,.96,.53),(.62,.40,.645),(1,.40,.645)],[.18,.67]), # 11 チェック(到着.14・タップ.18)→同意(到着.62・タップ.67), speed1.3
+ ([(0,.50,.45),(.55,*CLOUD),(1,*CLOUD)],[.70]),                                      # 0 App Store: クラウドDLアイコン
+ ([(0,.30,.30),(.24,*FOLDER),(1,*FOLDER)],[src_p(1,4.39)]),                           # 1 userscript フォルダ行（元4.39s → p=.300）
+ ([(0,.18,.74),(.27,*FILE),(1,*FILE)],[src_p(2,7.09)]),                               # 2 gemini-meter.user.js 行（元7.09s → p=.331）
+ ([(0,.88,.30),(.04,*DOTS),(.09,*DOTS),(.20,*DOWNLOAD),(.30,*DOWNLOAD),(.48,*DIALOG),(1,*DIALOG)],
+  [src_p(3,9.55),src_p(3,10.70),src_p(3,12.55)]),                                     # 3 「...」(元9.55s→.056)→Download(元10.70s→.238)→ダウンロード(元12.55s→.532)
+ ([(0,.70,.45),(.55,*DLROW),(1,*DLROW)],[src_p(4,18.22)]),                            # 4 ダウンロード一覧の行（元18.22s → p=.660）
+ ([(0,.35,.20),(.60,*US_FOLDER),(1,*US_FOLDER)],[.78]),                               # 5 Userscriptsフォルダアイコン
+ ([(0,.30,.30),(.60,*SAVE),(1,*SAVE)],[.82]),                                         # 6 「保存」
+ ([(0,.80,.12),(.50,*TITLE),(1,*TITLE)],[.65]),                                       # 7 ファイル名タイトル
+ ([(0,.60,.15),(.68,*MENU_US),(1,*MENU_US)],[src_p(8,4.49)]),                         # 8 メニュー内 Userscripts（元4.49s → p=.779）
+ ([(0,*MENU_US),(.66,*ALWAYS),(1,*ALWAYS)],[src_p(9,5.86)]),                          # 9 「常に許可...」（元5.86s → p=.741）
+ ([(0,*ALWAYS),(.50,*SITE),(.68,*SITE),(.85,*BADGE),(1,*BADGE)],[src_p(10,7.94),.90]), # 10 このウェブサイトで常に許可（元7.94s → p=.638）→バッジ
+ ([(0,*BADGE),(.14,*CHECK),(.22,*CHECK),(.55,*AGREE),(1,*AGREE)],[.18,src_p(11,12.74)]), # 11 チェック(.18)→同意（元12.74s → p=.610）, speed1.3
 ]
-CLOSE_POINTER=([(0,.40,.645),(.35,.89,.25),(1,.89,.25)],[.50,.85])                  # 締め: バッジ「軽い質問の23倍」
+CLOSE_POINTER=([(0,*AGREE),(.35,*BADGE),(1,*BADGE)],[.50,.85])                       # 締め: バッジ「軽い質問の23倍」
+
+# 各タップの出力GIF上の時刻(秒)の目安。場面長=end-start、場面内時刻≈進行度×場面長。
+# 正確な値は main() が実フレーム数から計算して表示し、WORK/tap_times.tsv に書く（コンタクトシート抽出用）。
+#   場面  対象             元時刻   進行度  出力≈
+#   0     cloud            -        .700    1.19
+#   1     folder           4.39     .300    2.36
+#   2     file             7.09     .331    4.89
+#   3     dots             9.55     .056    7.13
+#   3     Download         10.70    .238    7.90
+#   3     dialog           12.55    .532    9.13
+#   4     dlrow            18.22    .660   12.42
+#   5     Userscripts      -        .780   13.61
+#   6     save             -        .820   14.90
+#   7     title            -        .650   16.03
+#   8     menu Userscripts 4.49     .779   18.14
+#   9     always           5.86     .741   19.86
+#   10    site             7.94     .638   21.64
+#   10    badge            -        .900   22.19
+#   11    check            -        .180   22.89
+#   11    agree            12.74    .610   24.05
+#   締め  badge            -        .500   26.00
+#   締め  badge            -        .850   26.63
+TAP_OUTPUT_TIMES=[]            # main() が (場面, タップ番号, 出力秒) を詰める
 RIPPLE_LEN=0.16
 
 def pointer_at(spec,p):
@@ -334,8 +391,10 @@ def main():
             img.save(out/f"{len(hold):04d}.png"); hold.append(1); st["last"]=img
         else:
             hold[-1]+=1     # 静止: 直前の採用フレームの表示を1コマ延ばす
-    def run_scene(frames,step,cap,spec,warn=False):
+    def run_scene(frames,step,cap,spec,warn=False,label=None):
         n=len(frames); prev=None
+        for ti,tp in enumerate(spec[1]):           # タップの出力時刻(秒)を記録
+            TAP_OUTPUT_TIMES.append((label,ti,(st["src"]+tp*max(1,n-1))/FPS))
         for k,fr in enumerate(frames):
             prog=k/max(1,n-1)                       # 進行度はフレーム数で正規化。FPSを変えても内容との対応は同じ
             ps=pointer_state(spec,prog)
@@ -343,10 +402,13 @@ def main():
             prev=ps
             emit(compose(fr,step,cap,warn=warn,pointer=spec,progress=prog),pinned)
     for i,(vid,s,e,sp,step,cap,blur) in enumerate(SCENES):
-        run_scene(extract(vid,s,e,sp,blur,f"s{i}"),step,cap,POINTERS[i],warn=(i in (5,6,7)))
+        run_scene(extract(vid,s,e,sp,blur,f"s{i}"),step,cap,POINTERS[i],warn=(i in (5,6,7)),label=i)
     # closing: freeze clean 23x badge frame (panel scroll glitch 14-18s unused)
     fr=extract(VID_B7,19.6,19.8,1.0,False,"end")[0]
-    run_scene([fr]*int(1.8*FPS),5,"同意→右上にバッジ、計測スタート",CLOSE_POINTER)
+    run_scene([fr]*int(1.8*FPS),5,"同意→右上にバッジ、計測スタート",CLOSE_POINTER,label="close")
+    with open(WORK/"tap_times.tsv","w") as f:
+        for sc,ti,t in TAP_OUTPUT_TIMES:
+            print(f"  tap scene {sc} #{ti}: {t:.2f}s"); f.write(f"{sc}\t{ti}\t{t:.3f}\n")
 
     assert sum(hold)==st["src"]
     delays=[h*CS for h in hold]

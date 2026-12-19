@@ -15,15 +15,24 @@
 """
 import subprocess, shutil
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
 
 ROOT = Path(__file__).resolve().parent
-WORK = Path("/tmp/safari-gif/build")
+WORK = Path.home()/".cache/safari-gif/build"  # /tmpは512MBで溢れるため
 VID_GH = Path.home()/"workspace/user/media_library/video/56/56e7a3551246bb4cbcffe4ef00a602f2c189cbcb4da17729881e3b7465bcc997.mp4"
 VID_APP = Path.home()/"workspace/user/media_library/video/75/75b91ee6faa7c71b7397bc215c237467c03f1188e76bc3ada47b52d427594a56.mp4"
 VID_B7 = Path.home()/"workspace/user/media_library/video/b7/b77a117e73e8638b6c7e41148ec1eba8ab5736ea8b9d4a52b9a4fcea880b20c7.mp4"
 SHOT = ROOT.parents[2]/"user/files/70DB3B58-6835-4504-A065-62B96D9D847F-photo-1A0ABEEE-54AB-42D2-9C1D-BDBC0DD74608.jpg"
-W,H,STAGE,FPS = 1160,720,640,15
+W,H,STAGE,FPS = 1160,720,640,25
+CS=100//FPS                     # 1フレームの表示時間(1/100秒単位)。25fpsで4
+assert 100%FPS==0, "GIFの表示時間は1/100秒単位。FPSは100の約数(25/20/50)にする"
+DIFF_LEVEL=12                   # 画素差がこれ以下は圧縮ノイズとみなす(0-255)
+DIFF_PIXELS=40                  # 変化画素がこれ以下なら静止扱い(ポインター区間は対象外)
+SOFT_MB,HARD_MB=16,25           # 目標容量 / 上限
+# (palettegen, paletteuse) 品質の高い順。SOFT以下になった最初の設定を採用
+LADDER=[("max_colors=256","dither=bayer:bayer_scale=2:diff_mode=rectangle"),
+        ("max_colors=256","dither=bayer:bayer_scale=3:diff_mode=rectangle"),
+        ("max_colors=224","dither=bayer:bayer_scale=3:diff_mode=rectangle")]
 REG="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
 BOLD="/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
 _fonts={}
@@ -79,7 +88,7 @@ SCENES=[
  (VID_APP,0.2,1.9,1.0,0,"App Storeで「Userscripts」を入れる",False),
  (VID_GH,3.4,5.6,1.5,1,"GitHubで userscript フォルダを開く",False),
  (VID_GH,5.6,8.6,1.5,2,"gemini-meter.user.js を開く",False),
- (VID_GH,9.2,13.0,1.5,2,"メニューから Download → ダウンロード",False),
+ (VID_GH,9.2,13.4,1.5,2,"メニューから Download → ダウンロード",False),
  (VID_GH,16.9,18.9,1.0,3,"ダウンロード完了。共有から「ファイルに保存」",False),
  (VID_GH,36.8,37.45,0.7,4,"このiPhone内 → Userscriptsフォルダ",True),
  (VID_GH,38.2,39.6,1.0,4,"Userscriptsフォルダを開いて「保存」",False),
@@ -93,20 +102,20 @@ SCENES=[
 # 各場面のポインター軌跡 (進行度, 横位置, 縦位置) とタップ時刻(進行度)
 # 横・縦は収録内容(CROP後)に対する正規化座標。screen_xy()で変換する。
 POINTERS=[
- ([(0,.50,.45),(.55,.42,.20),(1,.42,.20)],[.7]),          # App Store: クラウドのダウンロードアイコン
- ([(0,.50,.55),(.65,.18,.82),(1,.18,.82)],[.82]),
- ([(0,.50,.55),(.65,.24,.49),(1,.24,.49)],[.82]),
- ([(0,.60,.35),(.14,.95,.23),(.38,.30,.08),(.72,.79,.29),(1,.79,.29)],[.18,.45,.88]),
- ([(0,.50,.45),(.14,.18,.21),(.45,.40,.15),(1,.40,.15)],[.2,.78]),
- ([(0,.55,.50),(.6,.175,.185),(1,.175,.185)],[.78]),
- ([(0,.50,.50),(.6,.925,.04),(1,.925,.04)],[.82]),
- ([(0,.50,.40),(.5,.50,.04),(1,.50,.04)],[.65]),
- ([(0,.85,.18),(.65,.42,.67),(1,.42,.67)],[.85]),
- ([(0,.42,.67),(.55,.50,.425),(1,.50,.425)],[.78]),       # 「常に許可」ボタン
- ([(0,.50,.425),(.35,.50,.425),(.75,.87,.145),(1,.87,.145)],[.5,.9]),
- ([(0,.87,.17),(.25,.92,.55),(.6,.40,.665),(1,.40,.665)],[.32,.82]),
+ ([(0,.50,.45),(.55,.36,.17),(1,.36,.17)],[.70]),                                   # 0 App Store: クラウドDLアイコン（実測中心に修正）
+ ([(0,.30,.30),(.30,.14,.80),(1,.14,.80)],[.35]),                                   # 1 userscript フォルダ行（speed1.5: 到着.30・タップ.35）
+ ([(0,.18,.74),(.30,.24,.59),(1,.24,.59)],[.35]),                                   # 2 gemini-meter.user.js 行（speed1.5: 到着.30・タップ.35、ハイライト前に押す）
+ ([(0,.75,.38),(.07,.94,.24),(.13,.94,.24),(.25,.24,.14),(.34,.24,.14),(.52,.88,.57),(1,.88,.57)],[.095,.30,.57]),  # 3 「...」→Download(到着.25・静止〜.34・タップ.30)→ダウンロード(到着.52・タップ.57)（9.2-13.4, speed1.5）
+ ([(0,.70,.45),(.45,.35,.14),(1,.35,.14)],[.60]),                                   # 4 ダウンロード一覧の行(1タップ)
+ ([(0,.35,.20),(.60,.17,.26),(1,.17,.26)],[.78]),                                   # 5 Userscriptsフォルダアイコン
+ ([(0,.30,.30),(.60,.91,.035),(1,.91,.035)],[.82]),                                 # 6 「保存」
+ ([(0,.80,.12),(.50,.50,.035),(1,.50,.035)],[.65]),                                 # 7 ファイル名タイトル
+ ([(0,.60,.15),(.65,.42,.53),(1,.42,.53)],[.85]),                                   # 8 メニュー内 Userscripts
+ ([(0,.42,.53),(.55,.50,.64),(1,.50,.64)],[.78]),                                   # 9 「常に許可...」
+ ([(0,.50,.64),(.35,.50,.58),(.60,.50,.58),(.85,.83,.24),(1,.83,.24)],[.50,.90]),   # 10 このウェブサイトで常に許可→バッジ
+ ([(0,.83,.24),(.14,.96,.53),(.22,.96,.53),(.62,.40,.645),(1,.40,.645)],[.18,.67]), # 11 チェック(到着.14・タップ.18)→同意(到着.62・タップ.67), speed1.3
 ]
-CLOSE_POINTER=([(0,.55,.45),(.35,.80,.235),(1,.80,.235)],[.5,.85])  # 締め: バッジ
+CLOSE_POINTER=([(0,.40,.645),(.35,.89,.25),(1,.89,.25)],[.50,.85])                  # 締め: バッジ「軽い質問の23倍」
 RIPPLE_LEN=0.16
 
 def pointer_at(spec,p):
@@ -118,20 +127,23 @@ def pointer_at(spec,p):
             if p0<=p<=p1:
                 t=(p-p0)/max(1e-6,p1-p0); t=t*t*(3-2*t)  # smoothstep
                 u,v=u0+(u1-u0)*t,v0+(v1-v0)*t; break
-    ripple=None
+    ripple=None; ru,rv=u,v
     for tp in taps:
         dt=p-tp
-        if 0<=dt<RIPPLE_LEN: ripple=dt/RIPPLE_LEN
-    return u,v,ripple
+        if 0<=dt<RIPPLE_LEN:
+            ripple=dt/RIPPLE_LEN
+            ru,rv=pointer_at((keys,[]),tp)[:2]  # 波紋はタップ地点に固定
+    return u,v,ripple,ru,rv
 
 def draw_pointer(img,spec,p):
     """ポインターは毎フレーム新しいレイヤーに1つだけ描く(残像なし)。"""
-    u,v,ripple=pointer_at(spec,p)
+    u,v,ripple,ru,rv=pointer_at(spec,p)
     cx,cy=screen_xy(u,v)
+    rx,ry=screen_xy(ru,rv)
     ov=Image.new("RGBA",(W,H),(0,0,0,0)); d=ImageDraw.Draw(ov)
     if ripple is not None:
         r=14+28*ripple; a=int(200*(1-ripple))
-        d.ellipse([cx-r,cy-r,cx+r,cy+r],outline=(46,160,90,a),width=4)
+        d.ellipse([rx-r,ry-r,rx+r,ry+r],outline=(46,160,90,a),width=4)
     r=12 if ripple is None else 10
     d.ellipse([cx-r,cy-r,cx+r,cy+r],fill=(46,160,90,110),outline=(255,255,255,235),width=3)
     d.ellipse([cx-3,cy-3,cx+3,cy+3],fill=(255,255,255,255))
@@ -217,9 +229,11 @@ def blur_region(im,box,block=22):
 
 def extract(video,start,end,speed,blur,tag):
     d=WORK/tag; d.mkdir(parents=True,exist_ok=True)
+    # 注意: -t は出力側の長さ。速度変更後の長さが (end-start) 秒になり、
+    # 元動画は start+(end-start)*speed まで使われる。POINTERSはこの挙動で実測調整済みなので変えない。
     subprocess.run(["ffmpeg","-y","-loglevel","error","-ss",str(start),"-i",str(video),
         "-t",str(end-start),"-vf",f"setpts=PTS/{speed},fps={FPS}",
-        str(d/"%04d.jpg")],check=True)
+        "-q:v","2",str(d/"%04d.jpg")],check=True)
     frames=[]
     for p in sorted(d.glob("*.jpg")):
         im=Image.open(p).convert("RGB")  # 720x1560
@@ -256,33 +270,110 @@ def compose(phone_im,step,caption,warn=False,pointer=None,progress=0):
     d.text((W-36,STAGE+40),"Safariへの入れ方",font=F(19),fill=(170,200,180),anchor="rm")
     return img
 
+# ---------------- 静止フレーム間引き + 可変ディレイGIF ----------------
+def pointer_state(spec,p):
+    """ポインターの見た目を決める値。前フレームと違えば「動いている」。"""
+    u,v,ripple,_,_=pointer_at(spec,p)
+    return (round(u,4),round(v,4),None if ripple is None else round(ripple,3))
+
+def frame_changed(a,b):
+    d=ImageChops.difference(a,b).convert("L").point(lambda x:255 if x>DIFF_LEVEL else 0)
+    return d.histogram()[255]>DIFF_PIXELS
+
+def encode_gif(src_dir,pal_opts,use_opts,dst):
+    pal=WORK/"pal.png"
+    subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(FPS),
+        "-i",str(src_dir/"%04d.png"),"-vf",f"palettegen={pal_opts}",str(pal)],check=True)
+    subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(FPS),
+        "-i",str(src_dir/"%04d.png"),"-i",str(pal),
+        "-lavfi",f"[0:v][1:v]paletteuse={use_opts}","-loop","0",str(dst)],check=True)
+
+def set_gif_delays(path,delays_cs):
+    """GIF構造を正しくたどり、各フレームのGCE表示時間を上書きする(LZWデータ内は触らない)。"""
+    b=bytearray(path.read_bytes())
+    assert b[:6] in (b"GIF87a",b"GIF89a"), "not a GIF"
+    i=13
+    if b[10]&0x80: i+=3*(2<<(b[10]&7))          # グローバルカラーテーブル
+    gce=[]
+    while True:
+        t=b[i]
+        if t==0x3B: break                         # trailer
+        if t==0x21:                               # 拡張ブロック
+            if b[i+1]==0xF9: gce.append(i+4)      # 21 F9 04 packed [delay lo] [delay hi] ...
+            i+=2
+            while b[i]: i+=b[i]+1
+            i+=1
+        elif t==0x2C:                             # 画像ディスクリプタ
+            pk=b[i+9]; i+=10
+            if pk&0x80: i+=3*(2<<(pk&7))          # ローカルカラーテーブル
+            i+=1                                  # LZW最小コードサイズ
+            while b[i]: i+=b[i]+1
+            i+=1
+        else: raise ValueError(f"unexpected GIF block 0x{t:02x} at {i}")
+    if len(gce)!=len(delays_cs):
+        raise RuntimeError(f"GCE数 {len(gce)} != 採用フレーム数 {len(delays_cs)}")
+    for pos,cs in zip(gce,delays_cs): b[pos:pos+2]=int(cs).to_bytes(2,"little")
+    path.write_bytes(bytes(b))
+
+def read_gif_delays_ms(path):
+    im=Image.open(path); d=[]
+    for f in range(im.n_frames):
+        im.seek(f); d.append(im.info.get("duration",0))
+    return d
+
 def main():
     if WORK.exists(): shutil.rmtree(WORK)
     out=WORK/"out"; out.mkdir(parents=True)
     print("geometry: phone",(PX,PY,PHONE_W,PHONE_H),"screen",(SX,SY,SCREEN_W,SCREEN_H),
           "content",(CONTENT_X,CONTENT_Y,CW,CH))
-    n=0
-    for i,(vid,s,e,sp,step,cap,blur) in enumerate(SCENES):
-        frames=extract(vid,s,e,sp,blur,f"s{i}")
+    hold=[]                 # 採用フレームごとの表示コマ数(1コマ=1/FPS秒)
+    st={"last":None,"src":0,"pinned":0}
+    def emit(img,pinned):
+        st["src"]+=1; st["pinned"]+=pinned
+        if st["last"] is None or pinned or frame_changed(img,st["last"]):
+            img.save(out/f"{len(hold):04d}.png"); hold.append(1); st["last"]=img
+        else:
+            hold[-1]+=1     # 静止: 直前の採用フレームの表示を1コマ延ばす
+    def run_scene(frames,step,cap,spec,warn=False):
+        n=len(frames); prev=None
         for k,fr in enumerate(frames):
-            prog=k/max(1,len(frames)-1)
-            compose(fr,step,cap,warn=(i in (5,6,7)),pointer=POINTERS[i],progress=prog).save(out/f"{n:04d}.png"); n+=1
+            prog=k/max(1,n-1)                       # 進行度はフレーム数で正規化。FPSを変えても内容との対応は同じ
+            ps=pointer_state(spec,prog)
+            pinned=(k==0) or (ps!=prev) or (ps[2] is not None)   # 場面頭・移動中・波紋中は間引かない
+            prev=ps
+            emit(compose(fr,step,cap,warn=warn,pointer=spec,progress=prog),pinned)
+    for i,(vid,s,e,sp,step,cap,blur) in enumerate(SCENES):
+        run_scene(extract(vid,s,e,sp,blur,f"s{i}"),step,cap,POINTERS[i],warn=(i in (5,6,7)))
     # closing: freeze clean 23x badge frame (panel scroll glitch 14-18s unused)
     fr=extract(VID_B7,19.6,19.8,1.0,False,"end")[0]
-    total=int(1.8*FPS)
-    for k in range(total):
-        compose(fr,5,"同意→右上にバッジ、計測スタート",pointer=CLOSE_POINTER,progress=k/max(1,total-1)).save(out/f"{n:04d}.png"); n+=1
-    print("frames",n,"dur",round(n/FPS,1))
-    pal=WORK/"pal.png"
-    subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(FPS),
-        "-i",str(out/"%04d.png"),"-vf","palettegen=max_colors=224",str(pal)],check=True)
-    subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(FPS),
-        "-i",str(out/"%04d.png"),"-i",str(pal),
-        "-lavfi","paletteuse=dither=bayer:bayer_scale=3",
-        str(ROOT/"install-safari.gif")],check=True)
-    mb=(ROOT/"install-safari.gif").stat().st_size/1e6
-    print("size MB",round(mb,2))
-    if mb>10: print("WARNING: GIF exceeds 10MB")
+    run_scene([fr]*int(1.8*FPS),5,"同意→右上にバッジ、計測スタート",CLOSE_POINTER)
+
+    assert sum(hold)==st["src"]
+    delays=[h*CS for h in hold]
+    print(f"src frames {st['src']} ({st['src']/FPS:.2f}s @ {FPS}fps), kept {len(hold)}, "
+          f"pinned {st['pinned']}, longest hold {max(delays)/100:.2f}s")
+
+    chosen=None; tried=[]
+    for j,(po,uo) in enumerate(LADDER):
+        tmp=WORK/f"try{j}.gif"
+        encode_gif(out,po,uo,tmp)
+        set_gif_delays(tmp,delays)
+        mb=tmp.stat().st_size/1e6; tried.append((mb,j,tmp))
+        print(f"  [{j}] {po} {uo} -> {mb:.2f} MB")
+        if mb<=SOFT_MB: chosen=(mb,j,tmp); break
+    if chosen is None:
+        ok=[t for t in tried if t[0]<=HARD_MB]
+        if not ok: raise SystemExit(f"ERROR: 全設定で {HARD_MB}MB 超過: {[round(t[0],2) for t in tried]}")
+        chosen=min(ok,key=lambda t:t[1])          # 上限内で最も高品質
+    mb,j,tmp=chosen
+    dst=ROOT/"install-safari.gif"; shutil.copyfile(tmp,dst)
+
+    got=read_gif_delays_ms(dst)                    # 書き込んだ表示時間を読み戻して検証
+    if got!=[d*10 for d in delays]:
+        bad=next(k for k,(a,b) in enumerate(zip(got,[d*10 for d in delays])) if a!=b)
+        raise SystemExit(f"ERROR: delay mismatch at frame {bad}: {got[bad]}ms")
+    print(f"chosen [{j}] {LADDER[j]}  size {mb:.2f} MB  frames {len(got)}  "
+          f"dur {sum(got)/1000:.2f}s (expected {st['src']/FPS:.2f}s)")
 
 if __name__=="__main__":
     main()

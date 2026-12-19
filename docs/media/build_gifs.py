@@ -7,7 +7,7 @@ PaperBridge方式: 1160x720（ステージ640 + キャプション帯80）、
 """
 import math, subprocess, shutil
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 ROOT = Path(__file__).resolve().parent
 FRAMES = ROOT / "frames"
@@ -71,7 +71,7 @@ def leaf(d, cx, cy, s=18, rot=0.0, fill=WHITE, vein=None):
 def bulb(d, cx, cy, s=18, glow=0.0, shake=0.0, t=0.0):
     cx += math.sin(t * 90) * shake; cy += math.cos(t * 113) * shake * 0.7
     if glow > 0:
-        for r, a in [(s * 1.9, 40), (s * 1.45, 70)]:
+        for r, a in [(s * 1.35, 40), (s * 1.08, 70)]:
             d.ellipse([cx - r, cy - r, cx + r, cy + r],
                       fill=(255, 230, 150) if a > 50 else (255, 243, 200))
     d.ellipse([cx - s * 0.62, cy - s * 0.72, cx + s * 0.62, cy + s * 0.5],
@@ -185,88 +185,205 @@ def base_img():
     img = Image.new("RGB", (W, H), BG)
     return img
 
+
+# ---------- real device screenshots (body blurred, status/URL cropped out) ----------
+SHOT_DIR = ROOT.parents[2] / "user" / "files"
+SHOT_A = SHOT_DIR / "70DB3B58-6835-4504-A065-62B96D9D847F-photo-1A0ABEEE-54AB-42D2-9C1D-BDBC0DD74608.jpg"
+SHOT_B = SHOT_DIR / "2C37C6A2-879F-43EA-A5DF-6F82EFC0B638-photo-7251848A-02D4-45ED-A3FD-09CB4AF18EC9.jpg"
+def _blur_region(im, box, block=18):
+    x0,y0,x1,y1=box; reg=im.crop(box)
+    small=reg.resize((max(1,(x1-x0)//block),max(1,(y1-y0)//block)),Image.BILINEAR)
+    im.paste(small.resize((x1-x0,y1-y0),Image.BILINEAR).filter(ImageFilter.GaussianBlur(6)),(x0,y0))
+def _phone_shot(path, panel_shot=False):
+    """実機スクショ: ステータス/URL/アプリバナーを切り落とし、本文をぼかす。"""
+    im=Image.open(path).convert("RGB").crop((120,520,1206,2420))  # 1086x1900
+    if panel_shot:
+        _blur_region(im,(0,330,40,1530))      # パネル左の本文断片
+    else:
+        _blur_region(im,(0,180,470,330))      # バッジ左の本文断片
+        _blur_region(im,(0,330,1086,1530))    # チャット本文
+    return im
+PHONE_REAL=_phone_shot(SHOT_A)
+PHONE_PANEL=_phone_shot(SHOT_B,panel_shot=True)
+PHONE_REAL_N=PHONE_REAL.crop((80,0,1006,1900))
+PHONE_PANEL_N=PHONE_PANEL.crop((80,0,1006,1900))
+BADGE_REAL=Image.open(SHOT_A).convert("RGB").crop((605,681,1169,823))   # 564x142
+BADGE_GREEN=(35,122,77)
+PANEL_REAL=Image.open(SHOT_B).convert("RGB").crop((130,840,1180,2320))  # 1050x1480
+def paste_round(img, src, x, y, w, h, r=24):
+    im=src.resize((int(w),int(h)),Image.LANCZOS).convert("RGBA")
+    mask=Image.new("L",(int(w),int(h)),0)
+    ImageDraw.Draw(mask).rounded_rectangle([0,0,int(w)-1,int(h)-1],radius=r,fill=255)
+    img.paste(im,(int(x),int(y)),mask)
+def real_phone(img, x, y, w, h, panel_shot=False):
+    d=ImageDraw.Draw(img)
+    rr(d,[x,y,x+w,y+h],44,fill=(24,28,26))
+    paste_round(img, PHONE_PANEL if panel_shot else PHONE_REAL, x+10,y+10,w-20,h-20,36)
+    rr(d,[x+w/2-52,y+18,x+w/2+52,y+40],11,fill=(24,28,26))
+    return x+10,y+10,w-20,h-20
+def fix_panel_numbers(img, x, y, w, h):
+    """実機パネルの旧値(0.24Wh/軽い質問なみ)を現行値に描き直す。x,y,w,h はパネル切り出しの表示矩形。"""
+    d=ImageDraw.Draw(img); sx,sy=w/1050,h/1480
+    def R(box): return [x+box[0]*sx,y+box[1]*sy,x+box[2]*sx,y+box[3]*sy]
+    d.rectangle(R([40,240,620,360]),fill=(247,249,247))
+    text(d,(x+60*sx,y+300*sy),"約42.4 Wh・7回",int(72*sy),True,INK,"lm")
+    d.rectangle(R([30,460,1020,1160]),fill=(247,249,247))
+    text(d,(x+60*sx,y+505*sy),"今のモード",int(44*sy),False,SUB,"lm")
+    leaf(d,x+95*sx,y+575*sy,34*sy,fill=GREEN_D,vein=GREEN_D)
+    text(d,(x+150*sx,y+575*sy),"Neon 高：軽い質問の約23倍",int(54*sy),True,INK,"lm")
+    text(d,(x+60*sx,y+640*sy),"軽い質問 = Flash・思考なし = 0.24 Wh",int(40*sy),False,SUB,"lm")
+    gx,gy,gw=x+60*sx,y+700*sy,930*sx; fillw=gw*(math.log10(23)/2)
+    rr(d,[gx,gy-8*sy,gx+gw,gy+8*sy],max(1,int(6*sy)),fill=(238,243,239),outline=LINE)
+    for i in range(int(fillw)):
+        u=i/max(1,fillw)
+        c=tuple(int(lerp((47,125,79)[k],(255,255,255)[k],u**1.4)) for k in range(3))
+        d.line([gx+i,gy-6*sy,gx+i,gy+6*sy],fill=c,width=max(1,int(12*sy)))
+    mxp=gx+fillw; r=max(5,17*sy)
+    d.ellipse([mxp-r,gy-r,mxp+r,gy+r],fill=GREEN_D,outline=WHITE,width=3)
+    for lab,u in [("軽い",0),("×10",.5),("×100",1)]:
+        text(d,(gx+gw*u,y+748*sy),lab,int(38*sy),False,SUB,"mm")
+    text(d,(x+60*sx,y+835*sy),"身近な換算（今日分）",int(42*sy),True,SUB,"lm")
+    text(d,(x+60*sx,y+925*sy),"スマホの充電",int(46*sy),False,SUB,"lm")
+    text(d,(x+990*sx,y+925*sy),"約2.8回分",int(56*sy),True,INK,"rm")
+    text(d,(x+60*sx,y+1045*sy),"電気代",int(46*sy),False,SUB,"lm")
+    text(d,(x+990*sx,y+1045*sy),"約1.3円",int(56*sy),True,INK,"rm")
+    d.rectangle(R([180,1370,1010,1460]),fill=(227,241,230))
+    text(d,(x+600*sx,y+1415*sy),"冷却水 約46 mL ・ CO2 約5.3 g",int(50*sy),False,GREEN_D,"mm")
+
 # ---------- video 1: demo ----------
 def demo_frame(t):
+    """実機スクショ土台: 左=実機iPhone(本文ぼかし)、右=実機バッジ拡大＋演出。"""
     img = base_img(); d = ImageDraw.Draw(img)
-    bx, by, bw, bh = browser(d)
-    # timeline
-    # 0-1.6 badge pop / 1.6-3.4 cursor to input, question appears
-    # 3.4-4.0 send click / 4.0-7.6 bulb + streaming / 7.6-9.4 chip+count
-    # 9.4-11 cursor badge click panel / 11-13.6 panel / 13.6-16 gust
-    q = "データセンターの排熱について調べて"
-    typing = clamp((t - 2.0) / 1.2) if t > 2.0 else 0
-    ans = 0
-    if t > 4.4: ans = min(5, int((t - 4.4) / 0.55) + 1)
-    chat_base(d, bx, by, bw, bh, q if t > 2.0 else None, ans, typing)
-    total = "約31.6 Wh・5回"
-    if t > 7.6:
-        u = ease((t - 7.6) / 0.9)
-        total = ("約37 Wh・6回" if u >= 1 else f"約{31.6 + 5.4 * u:.1f} Wh・6回") if u > 0.5 else "約31.6 Wh・5回"
-    mode = "bulb" if 4.0 < t < 7.6 else "leaf"
-    pop = ease(t / 0.5) if t < 0.5 else 1.0
-    scale = 0.7 + 0.3 * pop
-    if 7.6 < t < 8.1: scale = 1 + 0.05 * math.sin((t - 7.6) / 0.5 * math.pi)
-    leaf_dx = leaf_dy = leaf_rot = 0.0; leaf_alpha = 1.0
-    if mode == "leaf":
-        leaf_dy = math.sin(t * 2.0) * 3.2
-        leaf_rot = math.sin(t * 2.0 + 0.6) * 0.14
-    if t > 13.8:  # gust: blow left, pause, return from right
-        u = (t - 13.8) / 2.2
-        if u < 0.32:
-            v = u / 0.32; leaf_dx = -150 * v ** 2.4; leaf_dy = -26 * v
-            leaf_rot = -2.2 * v; leaf_alpha = 1 - clamp((v - 0.55) / 0.45)
-        elif u < 0.5:
-            leaf_dx = 170; leaf_alpha = 0
-        else:
-            v = (u - 0.5) / 0.5
-            leaf_dx = 170 * (1 - ease(v)) ** 1.6 - 4 * math.sin(v * 9) * (1 - v)
-            leaf_dy = math.sin(v * math.pi * 2.2) * 12 * (1 - v)
-            leaf_rot = 1.8 * (1 - v); leaf_alpha = clamp(v / 0.18)
-    badge(d, bx + bw - 340, by + 16, total=total, mode=mode, t=t, scale=scale,
-          leaf_dx=leaf_dx, leaf_dy=leaf_dy, leaf_rot=leaf_rot, leaf_alpha=leaf_alpha)
-    if 13.8 < t < 16.0:  # wind streaks right->left
-        for i in range(3):
-            ph = ((t - 13.8) * 0.9 + i * 0.33) % 1.0
-            wx = bx + bw - 60 - ph * 420; wy = by + 30 + i * 18
-            ln = 54 * math.sin(ph * math.pi)
-            if ln > 4:
-                d.line([wx, wy, wx + ln, wy], fill=(150, 190, 165), width=3)
-    if 7.6 < t < 10.2:  # chip
-        u = clamp((t - 7.6) / 2.6)
-        cy = by + 96 - ease(u) * 34
-        a = 1 - clamp((u - 0.7) / 0.3)
+    panel_scene = 11.5 < t < 14.2
+    px, py, pw, ph = real_phone(img, 56, 18, 340, 606, panel_shot=panel_scene)
+    # badge rect on phone display
+    bx = px + (605 - 120) / 1086 * pw; by = py + (681 - 520) / 1900 * ph
+    bw2 = 564 / 1086 * pw; bh2 = 142 / 1900 * ph
+    if panel_scene:
+        # fix numbers on phone panel (panel crop inside phone coords)
+        gx = px + (130 - 120) / 1086 * pw; gy = py + (840 - 520) / 1900 * ph
+        fix_panel_numbers(img, gx, gy, 1050 / 1086 * pw, 1480 / 1900 * ph)
+        paste_round(img, BADGE_REAL, bx, by, bw2, bh2, int(bh2 / 2))
+        d = ImageDraw.Draw(img)
+    # highlight ring on real badge
+    if t < 2.0 or panel_scene:
+        r = 6 + 3 * math.sin(t * 5)
+        d.rounded_rectangle([bx - r, by - r, bx + bw2 + r, by + bh2 + r],
+                            radius=bh2 / 2 + r, outline=(124, 203, 147), width=3)
+    # right: zoomed real badge
+    zx, zy, zw = 470, 96, 620
+    zh = zw * 142 / 564
+    zoom_in = ease(clamp((t - 0.6) / 0.9))
+    zw2, zh2 = zw * (0.55 + 0.45 * zoom_in), zh * (0.55 + 0.45 * zoom_in)
+    zx2, zy2 = zx + (zw - zw2) / 2, zy + (zh - zh2) / 2
+    if not panel_scene:
+        text(d, (zx, 58), "実機のバッジ（拡大）", 20, True, SUB, "lm")
+        paste_round(img, BADGE_REAL, zx2, zy2, zw2, zh2, int(zh2 / 2))
+    d = ImageDraw.Draw(img)
+    leaf_cx, leaf_cy = zx2 + zw2 * 0.115, zy2 + zh2 * 0.5
+    # send scene: question bubble over blurred body + touch on input
+    if 2.0 < t < 6.0:
+        q = "排熱について調べて"
+        u = clamp((t - 2.4) / 1.0)
+        qq = q[:max(1, int(len(q) * u))]
+        qw = tw(d, qq, 19) + 40
+        rr(d, [px + pw - 18 - qw, py + 300, px + pw - 18, py + 352], 24, fill=(46, 54, 50))
+        text(d, (px + pw - 18 - qw / 2, py + 326), qq, 17, False, WHITE, "mm")
+        text(d, (zx, 330), "質問を送る", 30, True, INK, "lm")
+        text(d, (zx, 378), "モデルは Neon 高。重いモードほど", 21, False, SUB, "lm")
+        text(d, (zx, 412), "バッジの倍率が大きくなる", 21, False, SUB, "lm")
+    # generating: bulb over leaf (zoom + phone), streaming lines
+    if 6.0 < t < 9.5:
+        glow = 0.55 + 0.45 * math.sin(t * 22) ** 2
+        if math.sin(t * 3.1) > 0.92: glow = 1.0
+        # cover leaf with badge-green disc, draw bulb
+        r = zh2 * 0.34
+        d.ellipse([leaf_cx - r, leaf_cy - r, leaf_cx + r, leaf_cy + r], fill=BADGE_GREEN)
+        bulb(d, leaf_cx, leaf_cy, zh2 * 0.20, glow=glow, shake=1.6, t=t)
+        pr = bh2 * 0.42
+        pcx, pcy = bx + bw2 * 0.115, by + bh2 / 2
+        d.ellipse([pcx - pr, pcy - pr, pcx + pr, pcy + pr], fill=BADGE_GREEN)
+        bulb(d, pcx, pcy, bh2 * 0.24, glow=glow, shake=0.8, t=t)
+        for i in range(min(4, int((t - 6.2) / 0.7) + 1)):
+            rr(d, [px + 22, py + 380 + i * 40, px + pw - 60 - i * 26, py + 402 + i * 40],
+               11, fill=(70, 82, 76))
+        text(d, (zx, 330), "計算中は豆電球がビリビリ発光", 30, True, INK, "lm")
+        text(d, (zx, 378), "電気を使っていることが、その場で分かる", 21, False, SUB, "lm")
+    # confirmed: chip + total count-up (redraw total on zoom badge)
+    if t >= 9.5 and not panel_scene:
+        u = ease(clamp((t - 9.5) / 0.9))
+        total = 37 + 5.4 * u
+        # cover old total text on zoom badge
+        tx0, ty0 = zx2 + zw2 * 0.20, zy2 + zh2 * 0.58
+        d.rectangle([tx0, ty0, zx2 + zw2 * 0.78, zy2 + zh2 * 0.92], fill=BADGE_GREEN)
+        text(d, (tx0 + 4, zy2 + zh2 * 0.75),
+             f"今日 約{total:.1f} Wh・{7 if u > 0.5 else 6}回",
+             int(zh2 * 0.21), False, (205, 235, 215), "lm")
+    if 9.5 < t < 11.5:
+        u = clamp((t - 9.5) / 2.0)
+        cy = zy + zh + 84 - ease(u) * 36
+        a = 1 - clamp((u - 0.72) / 0.28)
         col = tuple(int(lerp(BG[k], GREEN_D[k], a)) for k in range(3))
         bgc = tuple(int(lerp(BG[k], LEAF_SOFT[k], a)) for k in range(3))
-        rr(d, [bx + bw - 300, cy - 20, bx + bw - 120, cy + 20], 20, fill=bgc, outline=col, width=2)
-        text(d, (bx + bw - 210, cy), "+約5.4 Wh", 21, True, col, "mm")
-    if 10.6 < t < 13.9:
-        panel(d, bx + bw - 440, by + 92,
-              prog=clamp((t - 10.6) / 0.45) * clamp((13.9 - t) / 0.4))
-    # cursor path
-    pts = [(0.8, 300, 480), (2.0, 560, 556), (3.4, bx + bw - 74, by + bh - 50),
-           (4.2, bx + bw - 74, by + bh - 50), (6.5, 700, 420),
-           (9.8, bx + bw - 190, by + 48), (10.6, bx + bw - 190, by + 48),
-           (12.5, 620, 500), (16.0, 620, 500)]
-    cx = cy = None; click = 0.0
-    for (t0, x0, y0), (t1, x1, y1) in zip(pts, pts[1:]):
-        if t0 <= t <= t1:
-            u = ease_io((t - t0) / max(0.01, t1 - t0))
-            cx, cy = lerp(x0, x1, u), lerp(y0, y1, u)
-    if cx is not None and t < 13.6:
-        for ct in (3.6, 10.4):
-            if ct < t < ct + 0.45: click = (t - ct) / 0.45
-        cursor(d, cx, cy, click)
-    cap = ("右上に、電力メーター" if t < 2.0 else
-           "質問を送ると…" if t < 4.0 else
-           "計算中は豆電球がビリビリ発光" if t < 7.6 else
-           "この質問は約5.4Wh。今日の合計に積み上がる" if t < 10.2 else
-           "タップで内訳。軽い質問の何倍か一目で" if t < 13.8 else
+        rr(d, [zx + 150, cy - 26, zx + 390, cy + 26], 26, fill=bgc, outline=col, width=2)
+        text(d, (zx + 270, cy), "+約5.4 Wh", 26, True, col, "mm")
+        text(d, (zx, 430), "この質問は約5.4Wh", 30, True, INK, "lm")
+        text(d, (zx, 478), "今日の合計に積み上がる", 21, False, SUB, "lm")
+    # panel scene: zoomed real panel right
+    if panel_scene:
+        pw3, ph3 = 340, 480
+        paste_round(img, PANEL_REAL, 700, 66, pw3, ph3, 22)
+        fix_panel_numbers(img, 700, 66, pw3, ph3)
+        d = ImageDraw.Draw(img)
+        text(d, (470, 150), "タップで内訳", 30, True, INK, "lm")
+        text(d, (470, 198), "軽い質問の何倍か、", 21, False, SUB, "lm")
+        text(d, (470, 232), "換算と資源まで一目で", 21, False, SUB, "lm")
+        text(d, (470, 290), "（実機パネル）", 18, False, SUB, "lm")
+    # gust: drawn leaf flies out of zoom badge left, returns from right
+    if t >= 14.2:
+        u = (t - 14.2) / 2.3
+        # cover real leaf
+        r = zh2 * 0.30
+        d.ellipse([leaf_cx - r, leaf_cy - r, leaf_cx + r, leaf_cy + r], fill=BADGE_GREEN)
+        for i in range(3):
+            ph = ((t - 14.2) * 0.85 + i * 0.33) % 1.0
+            wx = zx + zw - 40 - ph * 560; wy = zy + 34 + i * 52
+            ln = 64 * math.sin(ph * math.pi)
+            if ln > 4:
+                d.line([wx, wy, wx + ln, wy], fill=(90, 150, 115), width=4)
+        if u < 0.34:
+            v = u / 0.34
+            lx = leaf_cx - 330 * v ** 2.4; ly = leaf_cy - 60 * v
+            rot = -2.2 * v; alpha = 1 - clamp((v - 0.55) / 0.45)
+        elif u < 0.52:
+            lx = zx + zw + 60; ly = leaf_cy; rot = 0; alpha = 0
+        else:
+            v = (u - 0.52) / 0.48
+            lx = leaf_cx + (zx + zw + 60 - leaf_cx) * (1 - ease(v)) ** 1.6
+            ly = leaf_cy + math.sin(v * math.pi * 2.2) * 26 * (1 - v)
+            rot = 1.8 * (1 - v); alpha = clamp(v / 0.16)
+        if alpha > 0.02:
+            col = tuple(int(lerp(BG[k], GREEN_D[k], alpha)) for k in range(3))
+            leaf(d, lx, ly, 40, rot=rot, fill=col, vein=col)
+        text(d, (zx, 430), "たまに風で葉が飛ばされて、戻ってくる", 28, True, INK, "lm")
+    # touch indicators (phone)
+    for tt, tx2, ty2 in [(5.6, px + pw - 44, py + ph - 92), (11.1, bx + bw2 / 2, by + bh2 / 2)]:
+        if tt < t < tt + 0.55:
+            u = (t - tt) / 0.55; r = 12 + u * 26
+            d.ellipse([tx2 - r, ty2 - r, tx2 + r, ty2 + r], outline=(124, 203, 147), width=3)
+            d.ellipse([tx2 - 7, ty2 - 7, tx2 + 7, ty2 + 7], fill=(124, 203, 147))
+    cap = ("右上に、電力メーター（実機画面）" if t < 2.0 else
+           "質問を送ると…" if t < 6.0 else
+           "計算中は豆電球がビリビリ発光" if t < 9.5 else
+           "この質問は約5.4Wh。今日の合計に積み上がる" if t < 11.5 else
+           "タップで内訳。軽い質問の何倍か一目で" if t < 14.2 else
            "たまに風で葉が飛ばされて、戻ってくる")
     caption(img, cap, "Gemini電力メーター")
     return img
 
+
 # ---------- video 2: chrome install ----------
-def chrome_frame(t):
+def chrome_frame_old(t):
     img = base_img(); d = ImageDraw.Draw(img)
     if t < 9.2:
         bx, by, bw, bh = browser(d, "chrome://extensions")
@@ -352,6 +469,117 @@ def chrome_frame(t):
     caption(img, cap, "Chromeへの入れ方")
     return img
 
+def github_scene(d, t):
+    bx, by, bw, bh = browser(d, "github.com/hann451/gemini-meter-private")
+    # GitHub header (dark)
+    d.rectangle([bx, by, bx + bw, by + 54], fill=(36, 41, 47))
+    d.ellipse([bx + 24, by + 12, bx + 54, by + 42], fill=WHITE)
+    text(d, (bx + 39, by + 27), "GH", 13, True, (36, 41, 47), "mm")
+    rr(d, [bx + 76, by + 12, bx + 380, by + 42], 8, fill=(50, 56, 64), outline=(90, 98, 108))
+    text(d, (bx + 92, by + 27), "Type / to search", 15, False, (170, 178, 188), "lm")
+    # repo title
+    text(d, (bx + 44, by + 96), "hann451", 24, False, (9, 105, 218), "lm")
+    text(d, (bx + 44 + tw(d, "hann451", 24) + 8, by + 96), "/", 24, False, SUB, "lm")
+    text(d, (bx + 44 + tw(d, "hann451", 24) + 30, by + 96), "gemini-meter-private",
+         24, True, (9, 105, 218), "lm")
+    rx = bx + 44 + tw(d, "hann451", 24) + 30 + tw(d, "gemini-meter-private", 24, True) + 16
+    rr(d, [rx, by + 82, rx + 76, by + 110], 14, outline=LINE, width=2)
+    text(d, (rx + 38, by + 96), "Private", 14, False, SUB, "mm")
+    # tabs
+    for i, lab in enumerate(["Code", "Issues", "Pull requests", "Actions"]):
+        x = bx + 44 + i * 170
+        text(d, (x, by + 146), lab, 18, i == 0, INK if i == 0 else SUB, "lm")
+        if i == 0:
+            d.line([x, by + 168, x + 56, by + 168], fill=(253, 140, 115), width=3)
+    d.line([bx, by + 170, bx + bw, by + 170], fill=LINE, width=1)
+    # branch + Code button
+    rr(d, [bx + 44, by + 192, bx + 170, by + 236], 10, fill=(246, 248, 250), outline=LINE, width=2)
+    text(d, (bx + 107, by + 214), "main", 17, True, INK, "mm")
+    code_x, code_y = bx + bw - 220, by + 192
+    rr(d, [code_x, code_y, code_x + 176, code_y + 44], 10, fill=(31, 136, 61))
+    text(d, (code_x + 88, code_y + 22), "<>  Code  v", 19, True, WHITE, "mm")
+    # file list
+    rows = [("extension", "Chrome拡張機能"), ("userscript", "iPhone Safari版"),
+            ("docs", "設計・紹介GIF"), ("README.md", "入れ方")]
+    for i, (name, desc) in enumerate(rows):
+        ry = by + 286 + i * 56
+        d.line([bx + 44, ry - 28, bx + bw - 44, ry - 28], fill=(234, 238, 242), width=1)
+        if name.endswith(".md"):
+            rr(d, [bx + 60, ry - 13, bx + 84, ry + 15], 4, outline=SUB, width=2)
+        else:
+            rr(d, [bx + 58, ry - 10, bx + 92, ry + 14], 4, fill=(84, 174, 255))
+            d.rectangle([bx + 58, ry - 16, bx + 74, ry - 8], fill=(84, 174, 255))
+        text(d, (bx + 112, ry), name, 19, False, INK, "lm")
+        text(d, (bx + 420, ry), desc, 16, False, SUB, "lm")
+    if t > 2.2:  # Code dropdown
+        mx, my = code_x - 190, code_y + 54
+        rr(d, [mx, my, mx + 366, my + 236], 14, fill=WHITE, outline=LINE, width=2)
+        text(d, (mx + 24, my + 34), "Clone", 17, True, INK, "lm")
+        rr(d, [mx + 24, my + 58, mx + 342, my + 98], 8, fill=(246, 248, 250), outline=LINE)
+        text(d, (mx + 38, my + 78), "https://github.com/hann451/...", 14, False, SUB, "lm")
+        d.line([mx + 16, my + 122, mx + 350, my + 122], fill=(234, 238, 242), width=1)
+        hl = t > 3.2
+        if hl:
+            rr(d, [mx + 12, my + 140, mx + 354, my + 196], 10, fill=LEAF_SOFT)
+        text(d, (mx + 40, my + 168), "Download ZIP", 19, hl, GREEN_D if hl else INK, "lm")
+    return code_x, code_y
+
+def chrome_frame(t):
+    if t < 5.5:
+        img = base_img(); d = ImageDraw.Draw(img)
+        if t < 4.2:
+            code_x, code_y = github_scene(d, t)
+            pts = [(0.4, 480, 470), (2.0, code_x + 88, code_y + 88 + 22),
+                   (3.2, code_x + 20, code_y + 88 + 54 + 168), (4.2, code_x + 20, code_y + 88 + 54 + 168)]
+            # note: browser() content starts at y=88; code_y already includes by
+            pts = [(0.4, 480, 470), (2.0, code_x + 88, code_y + 22),
+                   (3.2, code_x + 20, code_y + 54 + 168), (4.2, code_x + 20, code_y + 54 + 168)]
+            cx = cy = None; click = 0.0
+            for (t0, x0, y0), (t1, x1, y1) in zip(pts, pts[1:]):
+                if t0 <= t <= t1:
+                    u = ease_io((t - t0) / max(0.01, t1 - t0))
+                    cx, cy = lerp(x0, x1, u), lerp(y0, y1, u)
+            if cx is not None:
+                for ct in (2.1, 3.7):
+                    if ct < t < ct + 0.45: click = (t - ct) / 0.45
+                cursor(d, cx, cy, click)
+            cap = ("GitHubのリポジトリを開く" if t < 2.2 else
+                   "緑の「Code」から「Download ZIP」")
+        else:
+            # downloaded zip -> expand
+            text(d, (90, 110), "ダウンロードしたZIPを展開", 32, True, INK, "lm")
+            u = ease(clamp((t - 4.2) / 0.9))
+            # zip file
+            rr(d, [150, 210, 470, 300], 16, fill=WHITE, outline=LINE, width=2)
+            rr(d, [178, 238, 226, 286], 8, fill=(245, 200, 100))
+            text(d, (248, 252), "gemini-meter-private-main.zip", 17, True, INK, "lm")
+            text(d, (248, 282), "ダブルクリックで展開", 15, False, SUB, "lm")
+            if u > 0.35:
+                a = ease(clamp((u - 0.35) / 0.65))
+                fy = 350 - (1 - a) * 26
+                rr(d, [150, fy, 720, fy + 190], 16, fill=WHITE, outline=GREEN, width=2)
+                for i, name in enumerate(["extension", "userscript", "docs"]):
+                    ry = fy + 44 + i * 54
+                    rr(d, [186, ry - 12, 228, ry + 14], 4, fill=(84, 174, 255))
+                    text(d, (248, ry), name, 20, name == "extension", INK, "lm")
+                text(d, (760, fy + 80), "この中の", 21, False, SUB, "lm")
+                text(d, (760, fy + 118), "extension を使う", 24, True, GREEN_D, "lm")
+            cursor(d, 330, 262, (t - 4.5) / 0.45 if 4.5 < t < 4.95 else 0.0)
+            cap = "ZIPを展開して extension フォルダを用意"
+        caption(img, cap, "Chromeへの入れ方")
+        return img
+    img = chrome_frame_old(t - 5.5)
+    if t - 5.5 >= 9.2:
+        # final badge: real device badge crop over drawn badge
+        paste_round(img, BADGE_REAL, 748, 92, 324, 95, 47)
+        d = ImageDraw.Draw(img)
+        text(d, (748, 82), "バッジ実物（スマホ実機）", 15, False, SUB, "lm")
+        caption(img, "Geminiを開くと右上にバッジ（実物はスマホ実機）"
+                if t - 5.5 < 11.0 else "同意すれば計測スタート。本文は送りません",
+                "Chromeへの入れ方")
+    return img
+
+
 # ---------- video 3: safari install ----------
 def phone(d, x=430, y=18, w=300, h=606):
     rr(d, [x, y, x + w, y + h], 44, fill=(24, 28, 26))
@@ -410,24 +638,25 @@ def safari_frame(t):
         d.ellipse([kx - 13, py + 199, kx + 13, py + 225], fill=WHITE)
         text(d, (px + 24, py + 286), "gemini.google.com を", 16, False, SUB, "lm")
         text(d, (px + 24, py + 316), "「常に許可」に", 16, False, SUB, "lm")
-    else:  # Safari Gemini + consent
-        rr(d, [px + 20, py + 56, px + pw - 20, py + 96], 20, fill=(238, 243, 239))
-        text(d, (px + pw / 2, py + 76), "gemini.google.com", 15, False, SUB, "mm")
-        text(d, (px + 24, py + 132), "Neon 高", 19, True, INK, "lm")
-        badge(d, px + pw - 252, py + 156, total="約37 Wh・6回", t=t, scale=0.78,
-              leaf_dy=math.sin(t * 2) * 2.6, leaf_rot=math.sin(t * 2 + .6) * .14)
-        if t < 13.4:
+    else:  # Safari Gemini: real device screenshot + consent overlay
+        paste_round(img, PHONE_PANEL_N if t >= 13.4 else PHONE_REAL_N,
+                    px, py, pw, ph, 36)
+        paste_round(img, BADGE_REAL, px + (605 - 200) / 926 * pw,
+                    py + (681 - 520) / 1900 * ph, 564 / 926 * pw, 142 / 1900 * ph, 22)
+        d = ImageDraw.Draw(img)
+        if t >= 13.4:
+            gx = px + (130 - 200) / 926 * pw; gy = py + (840 - 520) / 1900 * ph
+            fix_panel_numbers(img, gx, gy, 1050 / 926 * pw, 1480 / 1900 * ph)
+            d = ImageDraw.Draw(img)
+            text(d, (80, 540), "実機画面で計測スタート", 22, True, GREEN_D, "lm")
+        else:
             cy = py + 250
             rr(d, [px + 20, cy, px + pw - 20, cy + 210], 20, fill=WHITE, outline=LINE, width=2)
             text(d, (px + 40, cy + 38), "文字数だけを数えます", 19, True, INK, "lm")
             text(d, (px + 40, cy + 76), "本文は保存も送信もしません", 15, False, SUB, "lm")
             rr(d, [px + 40, cy + 116, px + pw - 40, cy + 170], 14, fill=GREEN)
             text(d, (px + pw / 2, cy + 143), "同意してくわしい推定を使う", 14, True, WHITE, "mm")
-        else:
-            for i in range(3):
-                rr(d, [px + 24, py + 260 + i * 44, px + pw - 60 - i * 30, py + 284 + i * 44],
-                   12, fill=(233, 240, 235))
-            text(d, (px + pw / 2, py + 430), "計測スタート", 20, True, GREEN_D, "mm")
+            text(d, (80, 540), "バッジは実機画面", 22, True, GREEN_D, "lm")
     # touch indicator
     touches = [(2.4, 430 + 10 + 280 - 64, 18 + 10 + 215),
                (5.4, 580, 18 + 10 + 227),
@@ -447,8 +676,8 @@ def safari_frame(t):
     return img
 
 VIDEOS = [
-    ("demo", demo_frame, 16.0),
-    ("install-chrome", chrome_frame, 14.0),
+    ("demo", demo_frame, 16.5),
+    ("install-chrome", chrome_frame, 19.5),
     ("install-safari", safari_frame, 14.5),
 ]
 

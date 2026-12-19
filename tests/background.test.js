@@ -314,7 +314,7 @@ describe('background.js (仕様 3章・X-4)', () => {
     assert.equal(s.cv, 0);
     assert.equal(s.out, null);
     assert.deepEqual(s.acc, {});
-    assert.deepEqual(s.ev, {});
+    assert.ok(s.ev.e1, 'ev は残り、生成中のローカル確定を捨てない');
     assert.equal(s.pending, 0, 'pending(1) + acc(3) = 4回が v1 で送信される（out は記録済み確認）');
     assert.equal(called.filter(x => x === 'record').length, 4);
     assert.equal(called.filter(x => x === 'record2').length, 1, 'out は同じ bid で1回だけ再送確認する');
@@ -408,12 +408,71 @@ describe('background.js (仕様 3章・X-4)', () => {
     assert.equal(s.badOut, undefined);
     assert.equal(s.backoff.tries, 1);
   });
-  it('監査20261219-9: v1Fallback 中は GM.today が v1 の回数を返す', () => {
+  it('v1Fallback は送信形式のみ: GM.today は e1 ローカル集計を返す', () => {
     const GM = globalThis.GM;
     const t = GM.day();
     const o = { cv: 1, v1Fallback: true, days: { [t]: 7 }, ed: { [GM.jstDay(0)]: { c: 99, w: 1, lo: 0, hi: 0, h: 0, man: 0, qm: [0,0,0,0] } } };
-    assert.equal(GM.today(o), 7);
+    assert.equal(GM.today(o), 99);
     assert.equal(GM.today({ ...o, v1Fallback: false }), 99);
+  });
+
+  it('再現20261219: 旧サーバーへ連携しても e1 表示用集計・同意が残り、送信だけ回数になる', async () => {
+    const GM = globalThis.GM;
+    const d = GM.jstDay(0);
+    await h.setStore({
+      cv: 1, cvPrompted: 1,
+      ed: { [d]: { c: 6, w: 37000, lo: 1000, hi: 90000, h: 0, man: 0, qm: [0, 0, 0, 0] } }
+    });
+    const called = [];
+    h.setFetch(async fn => {
+      called.push(fn);
+      if (fn === 'getState2' || fn === 'record2') return { error: '不正なリクエストです。' };
+      if (fn === 'getState' || fn === 'record') return { ok: { today: d, name: 'A', total: 7, days: [{ d, c: 7 }], rank: [{ n: 'A', w: 7, m: 7, t: 7, me: true }], limit: 500 } };
+      return { ok: {} };
+    });
+    await h.bg.run.link({ code: '11111111-1111-4111-8111-111111111111.tok' });
+    let s = h.getStore();
+    assert.equal(s.v1Fallback, true);
+    assert.equal(s.cv, 1, '同意が消えない');
+    assert.equal(s.ed[d].c, 6, 'ローカル集計が消えない');
+    assert.equal(s.ed[d].w, 37000);
+    assert.equal(s.pending, 0, '今日6回分は v1 record で送信済み');
+    assert.equal(called.filter(x => x === 'record').length, 6);
+
+    // Neon 高（pro/high）の送信: ローカルは e1 推定、サーバーへは回数だけ
+    await h.bg.handleAsk2({ k: 'ask2', eid: 'neon1', how: 'send', f: { model: 'pro', think: 'high', inChars: { ja: 60, other: 0 } } });
+    await h.bg.handleDone2({ k: 'done2', eid: 'neon1', f: { outChars: { ja: 500, other: 0 }, images: 0, videos: 0 } });
+    s = h.getStore();
+    assert.equal(s.ed[d].c, 7);
+    assert.ok(s.ed[d].w > 37000, 'e1 推定 Wh がローカルに積まれる');
+    assert.ok(s.lastDone.w > 1000, 'Neon 高の確定推定が lastDone に残る');
+    assert.equal(GM.today(s), 7, 'バッジ回数は e1 集計');
+    assert.equal(called.filter(x => x === 'record').length, 7, '送信は回数のみ');
+    assert.equal(called.filter(x => x === 'record2').length, 0);
+  });
+
+  it('同一アカウント再連携では未送信キュー・ローカル集計・同意を消さない', async () => {
+    const GM = globalThis.GM;
+    const d = GM.jstDay(0);
+    const out = { bid: '55555555-5555-4555-8555-555555555555', fv: 'e1', cv: 1, client: '2.9.0', days: [{ d, c: 1, w: 241, h: 0, man: 0, qm: [0, 0, 0, 0] }] };
+    await h.setStore({
+      cv: 1, v1Fallback: true,
+      me: { id: '11111111-1111-4111-8111-111111111111', token: 'tok' },
+      ed: { [d]: { c: 3, w: 2000, lo: 500, hi: 5000, h: 0, man: 0, qm: [0, 0, 0, 0] } },
+      pending: 0,
+      acc: { [d]: { c: 2, w: 482, h: 0, man: 0, qm: [0, 0, 0, 0], firstAt: Date.now() } },
+      out
+    });
+    h.setFetch(async fn => {
+      if (fn === 'getState2') return { error: '不正なリクエストです。' };
+      return { ok: { today: d, name: 'A', total: 3, days: [{ d, c: 3 }], rank: [{ n: 'A', w: 3, m: 3, t: 3, me: true }], limit: 500 } };
+    });
+    await h.bg.run.link({ code: '11111111-1111-4111-8111-111111111111.tok' });
+    const s = h.getStore();
+    assert.equal(s.cv, 1);
+    assert.equal(s.ed[d].w, 2000);
+    assert.equal(s.acc[d].c, 2, 'acc が消えない');
+    assert.equal(s.out.bid, out.bid, 'out が消えない');
   });
 
   it('監査20261219-11: h 超過分は c=0 の繰り越しとして次バッチに残る', async () => {

@@ -14,7 +14,7 @@ const MAX_DAY_C = 100;               // B-9
 const MAX_DAY_H = 2000000;           // B-9
 
 function clientVersion() {
-  try { return chrome.runtime.getManifest?.().version || '2.8.0'; } catch { return '2.8.0'; }
+  try { return chrome.runtime.getManifest?.().version || '2.9.0'; } catch { return '2.9.0'; }
 }
 
 function makeUuid() {
@@ -132,12 +132,15 @@ function backupEst() {
 async function handleAsk2(m) {
   let shouldTrigger = false;
   let fallbackV1 = false;
+  let sendV1 = false;
   await lock(async () => {
-    const o = await db.get(['cv', 'state2', 'me', 'ev', 'ed', 'acc', 'v1Fallback']);
-    if (!GM.e1Enabled(o) || o.v1Fallback) {
+    const o = await db.get(['cv', 'state2', 'me', 'ev', 'ed', 'acc', 'v1Fallback', 'days', 'pending']);
+    if (!GM.e1Enabled(o)) {
       fallbackV1 = true;
       return;
     }
+    // v1Fallback でもローカル e1 集計（ed/ev）は続け、送信だけ回数（pending）に回す
+    sendV1 = !!(o.me && o.v1Fallback);
     const now = Date.now();
     const d = GM.jstDay(0);
     const old = GM.jstDay(40);
@@ -172,15 +175,22 @@ async function handleAsk2(m) {
     addEstToBucket(ed[d], est);
     for (const k in ed) if (k < old) delete ed[k];
 
-    if (o.me) {
+    const days = o.days || {};
+    let pending = o.pending || 0;
+    if (o.me && !sendV1) {
       if (!acc[d]) acc[d] = emptyAcc(now);
       addEstToBucket(acc[d], est);
       let accCount = 0;
       for (const k in acc) accCount += (acc[k]?.c || 0);
       if (accCount >= ACC_COUNT_FLUSH) shouldTrigger = true;
+    } else if (sendV1) {
+      const t = GM.day(), oldDay = GM.day(40);
+      days[t] = (days[t] || 0) + 1;
+      for (const k in days) if (k < oldDay) delete days[k];
+      pending += 1;
     }
 
-    await db.set({ ev, ed, acc, last: now, how: m.how || (isManual ? 'manual' : 'send') });
+    await db.set({ ev, ed, acc, days, pending, last: now, how: m.how || (isManual ? 'manual' : 'send') });
     await badge();
   });
 
@@ -189,13 +199,14 @@ async function handleAsk2(m) {
     await flush();
     return;
   }
-  if (shouldTrigger) flush2(false);
+  if (sendV1) await flush();
+  else if (shouldTrigger) flush2(false);
 }
 
 async function handleDone2(m) {
   await lock(async () => {
     const o = await db.get(['cv', 'state2', 'v1Fallback', 'ev', 'ed', 'acc', 'me']);
-    if (!GM.e1Enabled(o) || o.v1Fallback) return;
+    if (!GM.e1Enabled(o)) return; // v1Fallback 中もローカル確定（ed/lastDone）は続ける
     const ev = o.ev || {};
     const entry = m.eid && ev[m.eid];
     if (!entry) return;
@@ -370,7 +381,7 @@ async function moveE1ToPending(extra = {}, opts = {}) {
     const patch = typeof extra === 'function' ? extra(o, moved) : extra;
     await db.set({
       pending: (o.pending || 0) + moved,
-      ev: {},
+      // ev は残す: 生成中のローカル確定（done2）を v1 移行で捨てない
       acc: {},
       out: null,
       backoff: { tries: 0, nextAt: 0 },
@@ -570,7 +581,7 @@ async function refresh() {
 const run = {
   async join({ nick, code }) {
     const me = await api('register', nick, code);
-    const o = await db.get(['cv', 'days', 'ed']);
+    const o = await db.get(['cv', 'days', 'ed', 'me']);
     if (GM.optedIn(o)) {
       let state2 = null, state = null, isV1 = false;
       try { state2 = await api('getState2', me.id, me.token); }
@@ -582,7 +593,8 @@ const run = {
         const t = GM.jstDay(0);
         const curEd = (o.ed || {})[t];
         const acc = {};
-        if (!isV1 && curEd && curEd.c > 0 && curEd.c <= 50) {
+        // 既に参加済みだった場合、ed は旧アカウント送信済み分を含むため再送しない
+        if (!o.me && !isV1 && curEd && curEd.c > 0 && curEd.c <= 50) {
           acc[t] = {
             c: curEd.c,
             w: curEd.w,
@@ -599,26 +611,28 @@ const run = {
           v1Fallback: isV1,
           error: '',
           synced: Date.now(),
-          pending: isV1 ? Math.min(50, Math.max((o.days || {})[GM.day()] || 0, curEd?.c || 0)) : 0,
+          pending: isV1 && !o.me ? Math.min(50, Math.max((o.days || {})[GM.day()] || 0, curEd?.c || 0)) : 0,
           acc,
           out: null,
           backoff: { tries: 0, nextAt: 0 }
         });
       });
-      if (isV1) flush(); else flush2(true);
+      if (isV1) await flush(); else await flush2(true);
       return;
     }
     const state = await api('getState', me.id, me.token);
     await lock(async () => {
       const { days = {} } = await db.get('days');
-      await db.set({ me, state, error: '', synced: Date.now(), pending: Math.min(50, days[GM.day()] || 0) });
+      await db.set({ me, state, error: '', synced: Date.now(), pending: o.me ? 0 : Math.min(50, days[GM.day()] || 0) });
     });
     flush();
   },
 
   async link({ code }) {
     const [id, token] = String(code).trim().split('.');
-    const o = await db.get('cv');
+    const o = await db.get(['cv', 'me', 'days', 'ed', 'pending', 'acc', 'out', 'backoff', 'state2', 'v1Fallback']);
+    const sameAccount = o.me?.id === id;
+    const firstLink = !o.me;
     if (GM.optedIn(o)) {
       let state2 = null, state = null, isV1 = false;
       try { state2 = await api('getState2', id, token || ''); }
@@ -630,6 +644,15 @@ const run = {
           catch (e2) { throw Error(e2.message === 'AUTH' ? '引き継ぎコードが正しくありません。' : e2.message); }
         } else throw e;
       }
+      // 連携でローカル集計（ed）・同意（cv）は消さない。初回連携は今日分を送信キューへ引き継ぐ。
+      const curEd = (o.ed || {})[GM.jstDay(0)];
+      const acc = sameAccount ? (o.acc || {}) : {};
+      if (firstLink && !isV1 && curEd && curEd.c > 0 && curEd.c <= 50) {
+        acc[GM.jstDay(0)] = {
+          c: curEd.c, w: curEd.w, h: curEd.h || 0, man: curEd.man || 0,
+          qm: Array.isArray(curEd.qm) ? [...curEd.qm] : [0, 0, 0, 0], firstAt: Date.now()
+        };
+      }
       await lock(() => db.set({
         me: { id, token },
         state: state || null,
@@ -637,18 +660,29 @@ const run = {
         v1Fallback: isV1,
         error: '',
         synced: Date.now(),
-        pending: 0,
-        acc: {},
-        out: null,
-        backoff: { tries: 0, nextAt: 0 }
+        pending: sameAccount ? (o.pending || 0)
+          : firstLink && isV1 ? Math.min(50, Math.max((o.days || {})[GM.day()] || 0, curEd?.c || 0)) : 0,
+        acc,
+        out: sameAccount ? (o.out || null) : null,
+        backoff: sameAccount ? (o.backoff || { tries: 0, nextAt: 0 }) : { tries: 0, nextAt: 0 }
       }));
+      if (isV1) await flush(); else await flush2(true);
       await badge();
       return;
     }
     let state;
     try { state = await api('getState', id, token || ''); }
     catch (e) { throw Error(e.message === 'AUTH' ? '引き継ぎコードが正しくありません。' : e.message); }
-    await lock(() => db.set({ me: { id, token }, state, error: '', synced: Date.now(), pending: 0 }));
+    await lock(() => db.set({
+      me: { id, token }, state,
+      state2: sameAccount ? (o.state2 || null) : null,
+      v1Fallback: sameAccount ? !!o.v1Fallback : false,
+      error: '', synced: Date.now(),
+      pending: sameAccount ? (o.pending || 0) : firstLink ? Math.min(50, (o.days || {})[GM.day()] || 0) : 0,
+      acc: sameAccount ? (o.acc || {}) : {},
+      out: sameAccount ? (o.out || null) : null
+    }));
+    await flush();
     await badge();
   },
 
@@ -679,7 +713,7 @@ const run = {
       if (me && pending > 0) {
         await flush();
       }
-      await lock(() => db.set({ cv: GM.CV, cvPrompted: GM.CV, v1Fallback: false }));
+      await lock(() => db.set({ cv: GM.CV, cvPrompted: GM.CV }));
       await refresh();
     } else {
       await moveE1ToPending({
@@ -701,7 +735,7 @@ const run = {
 function handleMessage(m, s, reply) {
   if (m?.k === 'ask') {
     db.get(['cv', 'state2', 'v1Fallback']).then(o => {
-      if (m.how === 'manual' && GM.e1Enabled(o) && !o.v1Fallback) {
+      if (m.how === 'manual' && GM.e1Enabled(o)) {
         return handleAsk2({ k: 'ask2', how: 'manual', f: { manual: true } }).then(() => flush2(true));
       }
       return add(1, m.how || 'manual').then(flush);

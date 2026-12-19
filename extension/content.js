@@ -769,8 +769,10 @@
         f('tierNote').textContent = '';
       }
     } else {
-      f('myPace').textContent = '未参加';
-      f('myPaceNote').textContent = '参加すると14日間の基準をつくって比較できます';
+      f('myPace').textContent = o.me ? '同期中' : '未参加';
+      f('myPaceNote').textContent = o.me
+        ? 'サーバーは回数のみ送信の互換モードです。推定はこの端末で続けています'
+        : '参加すると14日間の基準をつくって比較できます';
       tierEl.textContent = '計測中';
       f('tierNote').textContent = '';
     }
@@ -865,7 +867,7 @@
     const visible = o.show !== false;
     host.style.display = visible ? '' : 'none';
     if (!visible && open) setOpen(false);
-    if (GM.e1Enabled(o) && !o.v1Fallback && typeof GE !== 'undefined') {
+    if (GM.e1Enabled(o) && typeof GE !== 'undefined') {
       drawE1();
     } else {
       drawV1();
@@ -1170,7 +1172,7 @@
         badge.setAttribute('aria-busy', 'false');
       }
     }
-    const td = GM.e1Enabled(o) && !o.v1Fallback ? GM.todayE1(o) : null;
+    const td = GM.e1Enabled(o) ? GM.todayE1(o) : null;
     const todayWh = td ? td.w / 1000 : shownWh + ld.w / 1000;
     const cnt = td ? td.c : shownCnt;
     showDone(ld.w, ld.partial, Math.max(0, todayWh - ld.w / 1000), todayWh, cnt);
@@ -1209,7 +1211,7 @@
   const timer = setInterval(() => { if (alive()) draw(); }, 60000);
   let lastMultKey = '', prevMult = 0;
   const modeTimer = setInterval(() => {
-    if (!alive() || stale || !(GM.e1Enabled(o) && !o.v1Fallback)) return;
+    if (!alive() || stale || !GM.e1Enabled(o)) return;
     const cur = currentMult();
     const key = cur.known ? lastMode.model + '/' + lastMode.think + '/' + (lastMode.label || '') + '/' + (lastMode.via || '') : 'unk';
     if (key !== lastMultKey) {
@@ -1228,7 +1230,7 @@
       if (typeof GE !== 'undefined') showDone(240, false, shownWh, shownWh + 0.24, shownCnt + 1);
     },
     {
-      isOptedIn: () => GM.e1Enabled(o) && !o.v1Fallback,
+      isOptedIn: () => GM.e1Enabled(o),
       onAsk2: (eid, how, feat) => {
         if (!alive()) { handleStale(); return; }
         chrome.runtime.sendMessage({ k: 'ask2', eid, how, f: feat }).catch(() => {});
@@ -1254,7 +1256,7 @@
   });
   chrome.storage.onChanged.addListener(c => {
     for (const k in c) o[k] = c[k].newValue;
-    if (!(GM.e1Enabled(o) && !o.v1Fallback)) stop.stopOutputWatchers?.();
+    if (!GM.e1Enabled(o)) stop.stopOutputWatchers?.();
     draw();
     if (c.lastDone?.newValue) handleLastDone(c.lastDone.newValue);
   });

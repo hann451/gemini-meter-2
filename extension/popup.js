@@ -306,7 +306,7 @@ async function draw() {
   $('optin').checked = GM.optedIn(o);
   $('last').textContent = o.last ? '最後に数えた時刻：' + new Date(o.last).toLocaleString('ja-JP') : 'まだ質問を数えていません。Geminiで1回質問してみてください。';
 
-  if (GM.e1Enabled(o) && !o.v1Fallback && typeof GE !== 'undefined') {
+  if (GM.e1Enabled(o) && typeof GE !== 'undefined') {
     drawE1();
   } else {
     drawV1();

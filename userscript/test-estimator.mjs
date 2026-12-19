@@ -208,7 +208,7 @@ check('buildSealedBatch() が apps-script/Code.gs validateBatch_ の制約を満
 
 // 7. 設計（design-userscript-claude.md / design-userscript-swarm.md）準拠の確認
 check('メタデータ: @inject-into content / @noframes / GM @grant 4件 / version 2.7.0', () => {
-  assert.match(usSource, /^\/\/ @version\s+2\.9\.0$/m);
+  assert.match(usSource, /^\/\/ @version\s+2\.10\.0$/m);
   assert.match(usSource, /^\/\/ @inject-into\s+content$/m);
   assert.match(usSource, /^\/\/ @noframes$/m);
   for (const g of ['GM.getValue', 'GM.setValue', 'GM.deleteValue', 'GM.xmlHttpRequest']) {
@@ -363,5 +363,15 @@ check('v2: 生成フックと lastDone の配線がある', () => {
   assert.ok((usSource.match(/endGenOnce\(/g) || []).length >= 4);
 });
 
+
+check('v1Fallback は送信形式のみ: ローカル表示・検出は e1 のまま', () => {
+  const today = us.GM.jstDay(0);
+  const o = { cv: 1, v1Fallback: true, ed: { [today]: { c: 6, w: 37000, lo: 1000, hi: 90000, h: 0, man: 0, qm: [0, 0, 0, 0] } } };
+  assert.equal(us.GM.today(o), 6, '今日の回数は e1 ローカル集計から返す');
+  assert.equal(us.GM.todayE1(o).w, 37000);
+  assert.match(usSource, /if \(GM\.e1Enabled\(o\)\) \{\s*drawE1\(\);/);
+  assert.match(usSource, /isOptedIn: \(\) => GM\.e1Enabled\(o\),/);
+  assert.doesNotMatch(usSource, /e1Enabled\(o\) && !o\.v1Fallback/);
+});
 
 console.log(`\nAll ${passed} checks passed.`);

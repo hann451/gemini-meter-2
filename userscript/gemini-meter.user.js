@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini電力メーター
 // @namespace    https://gemini.google.com/
-// @version      2.9.0
+// @version      2.10.0
 // @description  Geminiに質問するたびに消費電力の推定値を自動で記録します。質問の本文は保存も送信もしません。
 // @match        https://gemini.google.com/*
 // @run-at       document-idle
@@ -16,7 +16,7 @@
 (function (US) {
   'use strict';
 
-  const CLIENT_VERSION = '2.9.0-ios';
+  const CLIENT_VERSION = '2.10.0-ios';
   const STORAGE_KEY = 'gemini_power_meter_v2';
   const BASE_MWH = 241; // Flash・思考なし・入力60字・出力500字の e1 代表値（0.24Wh 基準）
 
@@ -250,7 +250,7 @@
       return { tier: 'C', label: '基準より多め' };
     },
     today(o) {
-      if (GM.e1Enabled(o) && !o?.v1Fallback) return GM.todayE1(o).c;
+      if (GM.e1Enabled(o)) return GM.todayE1(o).c; // v1Fallback は送信形式のみ
       const s = o?.me && o?.state, t = GM.day();
       if (!s) return (o?.days || {})[t] || 0;
       const x = Array.isArray(s.days) ? s.days.find(d => d.d === t) : null;
@@ -1022,12 +1022,15 @@
     let shouldTrigger = false;
     let scheduleQuick = false;
     let fallbackV1 = false;
+    let sendV1 = false;
     await lock(() => {
-      const o = db.get(['cv', 'state2', 'me', 'ev', 'ed', 'acc', 'v1Fallback']);
-      if (!GM.e1Enabled(o) || o.v1Fallback) {
+      const o = db.get(['cv', 'state2', 'me', 'ev', 'ed', 'acc', 'v1Fallback', 'days', 'pending']);
+      if (!GM.e1Enabled(o)) {
         fallbackV1 = true;
         return;
       }
+      // v1Fallback でもローカル e1 集計（ed/ev）は続け、送信だけ回数（pending）に回す
+      sendV1 = !!(o.me && o.v1Fallback);
       const now = Date.now();
       const d = GM.jstDay(0);
       const old = GM.jstDay(40);
@@ -1062,16 +1065,23 @@
       addEstToBucket(ed[d], est);
       for (const k in ed) if (k < old) delete ed[k];
 
-      if (o.me) {
+      const days = o.days || {};
+      let pending = o.pending || 0;
+      if (o.me && !sendV1) {
         if (!acc[d]) acc[d] = emptyAcc(now);
         addEstToBucket(acc[d], est);
         let accCount = 0;
         for (const k in acc) accCount += (acc[k]?.c || 0);
         if (accCount >= ACC_COUNT_FLUSH || isManual) shouldTrigger = true;
         else if (isBackup) scheduleQuick = true;
+      } else if (sendV1) {
+        const t = GM.day(), oldDay = GM.day(40);
+        days[t] = (days[t] || 0) + 1;
+        for (const k in days) if (k < oldDay) delete days[k];
+        pending += 1;
       }
 
-      db.set({ ev, ed, acc, last: now, how: m.how || (isManual ? 'manual' : 'send') });
+      db.set({ ev, ed, acc, days, pending, last: now, how: m.how || (isManual ? 'manual' : 'send') });
     });
 
     if (fallbackV1) {
@@ -1079,7 +1089,8 @@
       await flushV1();
       return;
     }
-    if (shouldTrigger) flush2(true);
+    if (sendV1) await flushV1();
+    else if (shouldTrigger) flush2(true);
     else if (scheduleQuick) schedulePromptFlush(5000);
   }
 
@@ -1087,7 +1098,7 @@
     let shouldSchedule = false;
     await lock(() => {
       const o = db.get(['cv', 'state2', 'v1Fallback', 'ev', 'ed', 'acc', 'me']);
-      if (!GM.e1Enabled(o) || o.v1Fallback) return;
+      if (!GM.e1Enabled(o)) return; // v1Fallback 中もローカル確定（ed/lastDone）は続ける
       const ev = o.ev || {};
       const entry = m.eid && ev[m.eid];
       if (!entry) return;
@@ -1189,7 +1200,7 @@
       const patch = typeof extra === 'function' ? extra(o, moved) : extra;
       db.set({
         pending: (o.pending || 0) + moved,
-        ev: {},
+        // ev は残す: 生成中のローカル確定（done2）を v1 移行で捨てない
         acc: {},
         out: null,
         backoff: { tries: 0, nextAt: 0 },
@@ -1391,7 +1402,9 @@
       throw Error('引き継ぎコードの形式が正しくありません。');
     }
 
-    const o = db.get('cv');
+    const o = db.get(['cv', 'me', 'days', 'ed', 'pending', 'acc', 'out', 'backoff', 'state2', 'v1Fallback']);
+    const sameAccount = o.me?.id === id;
+    const firstLink = !o.me;
     if (GM.optedIn(o)) {
       let state2 = null, state = null, isV1 = false;
       try {
@@ -1406,6 +1419,15 @@
           throw e;
         }
       }
+      // 連携でローカル集計（ed）・同意（cv）は消さない。初回連携は今日分を送信キューへ引き継ぐ。
+      const curEd = (o.ed || {})[GM.jstDay(0)];
+      const acc = sameAccount ? (o.acc || {}) : {};
+      if (firstLink && !isV1 && curEd && curEd.c > 0 && curEd.c <= 50) {
+        acc[GM.jstDay(0)] = {
+          c: curEd.c, w: curEd.w, h: curEd.h || 0, man: curEd.man || 0,
+          qm: Array.isArray(curEd.qm) ? [...curEd.qm] : [0, 0, 0, 0], firstAt: Date.now()
+        };
+      }
       await lock(() => db.set({
         me: { id, token },
         state: state || null,
@@ -1413,11 +1435,13 @@
         v1Fallback: isV1,
         error: '',
         synced: Date.now(),
-        pending: 0,
-        acc: {},
-        out: null,
-        backoff: { tries: 0, nextAt: 0 }
+        pending: sameAccount ? (o.pending || 0)
+          : firstLink && isV1 ? Math.min(50, Math.max((o.days || {})[GM.day()] || 0, curEd?.c || 0)) : 0,
+        acc,
+        out: sameAccount ? (o.out || null) : null,
+        backoff: sameAccount ? (o.backoff || { tries: 0, nextAt: 0 }) : { tries: 0, nextAt: 0 }
       }));
+      if (isV1) await flushV1(); else await flush2(true);
       return;
     }
 
@@ -1430,12 +1454,15 @@
     await lock(() => db.set({
       me: { id, token },
       state,
-      state2: null,
-      v1Fallback: false,
+      state2: sameAccount ? (o.state2 || null) : null,
+      v1Fallback: sameAccount ? !!o.v1Fallback : false,
       error: '',
       synced: Date.now(),
-      pending: 0
+      pending: sameAccount ? (o.pending || 0) : firstLink ? Math.min(50, (o.days || {})[GM.day()] || 0) : 0,
+      acc: sameAccount ? (o.acc || {}) : {},
+      out: sameAccount ? (o.out || null) : null
     }));
+    await flushV1();
   }
 
   async function unlinkLocalAccount() {
@@ -1450,7 +1477,7 @@
     if (enable) {
       const { me, pending = 0 } = db.get(['me', 'pending']);
       if (me && pending > 0) await flushV1();
-      await lock(() => db.set({ cv: GM.CV, cvPrompted: GM.CV, v1Fallback: false, error: '' }));
+      await lock(() => db.set({ cv: GM.CV, cvPrompted: GM.CV, error: '' }));
       await refresh(true);
     } else {
       await moveE1ToPending({ cv: 0, cvPrompted: GM.CV });
@@ -2298,7 +2325,7 @@
   armIdleTimer();
   scheduleGust(GUST_FIRST);
   const genToday = () => {
-    if (GM.e1Enabled(o) && !o.v1Fallback) {
+    if (GM.e1Enabled(o)) {
       const td = GM.todayE1(o);
       return { w: td.w, c: td.c };
     }
@@ -2648,7 +2675,7 @@
   f('btnPlus').addEventListener('click', async () => {
     const cur = db.get(['cv', 'cvPrompted', 'state2', 'v1Fallback']);
     if (!consentDecided(cur)) { setOpen(true); return; }
-    if (GM.e1Enabled(cur) && !cur.v1Fallback) {
+    if (GM.e1Enabled(cur)) {
       await handleAsk2({ how: 'manual', f: { manual: true } });
     } else {
       await addV1(1, 'manual');
@@ -2717,7 +2744,7 @@
   const fmtPctDiff = r => r > 0 ? `−${r}%` : r === 0 ? '±0%' : `+${-r}%`;
 
   function updateCurrentMode() {
-    if (!GM.e1Enabled(o) || o.v1Fallback) return;
+    if (!GM.e1Enabled(o)) return;
     lastMode = GM_DETECT.readModelAndThink(document);
   }
 
@@ -2952,7 +2979,7 @@
 
   function draw() {
     drawCommonStatus();
-    if (GM.e1Enabled(o) && !o.v1Fallback) {
+    if (GM.e1Enabled(o)) {
       drawE1();
     } else {
       drawV1();
@@ -2963,7 +2990,7 @@
 
   listeners.add(next => {
     o = next;
-    if (!(GM.e1Enabled(o) && !o.v1Fallback)) stop?.stopOutputWatchers?.();
+    if (!GM.e1Enabled(o)) stop?.stopOutputWatchers?.();
     draw();
     processLastDone(o.lastDone);
   });
@@ -2972,7 +2999,7 @@
   window.addEventListener('storage', e => {
     if (e.key === STORAGE_KEY) {
       o = readAll();
-      if (!(GM.e1Enabled(o) && !o.v1Fallback)) stop?.stopOutputWatchers?.();
+      if (!GM.e1Enabled(o)) stop?.stopOutputWatchers?.();
       draw();
       processLastDone(o.lastDone);
     }
@@ -2995,7 +3022,7 @@
       f('live').textContent = 'この質問 約0.24 Wh';
     },
     {
-      isOptedIn: () => GM.e1Enabled(o) && !o.v1Fallback,
+      isOptedIn: () => GM.e1Enabled(o),
       onAsk2: (eid, how, feat) => {
         handleAsk2({ eid, how, f: feat });
       },
@@ -3006,7 +3033,7 @@
         handleDone2({ eid, f: feat });
       },
       onDomChange: () => {
-        if (!GM.e1Enabled(o) || o.v1Fallback) return;
+        if (!GM.e1Enabled(o)) return;
         const nowMs = Date.now();
         if (nowMs - modeThrottle < 500) return;
         modeThrottle = nowMs;

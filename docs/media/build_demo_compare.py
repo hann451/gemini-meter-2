@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """実機画面収録から、Neon高 vs ヘリウム標準の左右比較デモGIFを作る。
 
-左Neon高・右ヘリウム、中央に比較数値、下にキャプション帯。1160x720。
+左Neon高・右ヘリウム、中央に比較数値、下にキャプション帯。1160x840。
 動きのある場面は18fps、静止場面は低fpsで長めに見せる。
 ステータスバー・Safariツールバー・連携アカウント名・グリッチ区間は使わない。
 """
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent
 HELIUM = Path.home() / "workspace/user/media_library/video/15/15bf8fa22e08ee98718d1953ad820467e37d3405ceac44fc726c4b75c08966f3.mp4"
 NEON = Path.home() / "workspace/user/media_library/video/b0/b04d1158bf9ea526c60633928271a51a4c79a860b109641bd212f290de166182.mp4"
 TMP = Path("/tmp/demo-compare-frames")
-W, H, STAGE = 1160, 720, 640
+W, H, STAGE = 1160, 840, 760
 REG = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
 BOLD = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
 _fonts = {}
@@ -31,42 +31,51 @@ SOFT = (227, 241, 230); MID = (124, 203, 147)
 #             center=[(text,size,bold,color)], caption)
 # start==end は静止画。dur秒に引き伸ばして左右を同期させる。
 SCENES = [
-    dict(left=(HELIUM, 1.0, 1.0), right=(HELIUM, 17.0, 17.0), dur=4.5, fps=4,
-         center=[("23倍", 64, True, GREEN), ("vs", 30, True, SUB),
-                 ("2.2倍", 64, True, GREEN),
-                 ("同じ質問でも、モードで", 23, False, INK),
-                 ("約10倍違う", 23, True, INK)],
+    dict(left=(HELIUM, 1.0, 1.0), right=(HELIUM, 17.0, 17.0), dur=4.0, fps=4,
+         center=[("23倍", 58, True, GREEN), ("vs", 26, True, SUB),
+                 ("2.2倍", 58, True, GREEN),
+                 ("同じ質問でも、モードで", 21, False, INK),
+                 ("約10倍違う", 21, True, INK)],
          caption="左がNeon高、右がヘリウム標準。倍率がその場で見える"),
-    dict(left=(NEON, 6.0, 27.0), right=(HELIUM, 27.0, 40.0), dur=7.0, fps=20,
-         center=[("考え中…", 44, True, GREEN),
-                 ("計算中は豆電球が", 23, False, INK),
-                 ("ビリビリ発光する", 23, False, INK),
-                 ("重いモードほど、", 23, False, SUB),
-                 ("考え中が長く続く", 23, False, SUB)],
-         caption="両方で同じ質問を送信。考え中の様子を並べて見る"),
-    dict(left=(NEON, 40.0, 54.0), right=(HELIUM, 41.0, 41.0), dur=6.0, fps=20,
-         center=[("約4.9 → 6.9 Wh", 36, True, GREEN),
-                 ("考えている間も", 23, False, INK),
-                 ("消費は積み上がる", 23, False, INK),
-                 ("右はもう確定済み", 23, True, INK),
-                 ("約0.81 Wh", 30, True, GREEN)],
+    dict(left=(NEON, 14.0, 20.0), right=(HELIUM, 31.0, 37.0), dur=2.0, fps=20,
+         center=[("考え中…", 40, True, GREEN),
+                 ("計算中は豆電球が", 21, False, INK),
+                 ("ビリビリ発光する", 21, False, INK)],
+         caption="送信直後から、考え中の消費が見える"),
+    dict(left=(NEON, 40.0, 54.0), right=(HELIUM, 41.0, 41.0), dur=3.5, fps=20,
+         center=[("約4.9 → 6.9 Wh", 32, True, GREEN),
+                 ("考えている間も", 21, False, INK),
+                 ("消費は積み上がる", 21, False, INK),
+                 ("右はもう確定済み", 21, True, INK),
+                 ("約0.81 Wh", 28, True, GREEN)],
          caption="Neon高は回答が長くなるほど推定が増えていく"),
     dict(left=(NEON, 55.5, 55.5), right=(HELIUM, 41.0, 41.0), dur=5.0, fps=4,
-         center=[("約6.9 Wh", 48, True, GREEN), ("vs", 28, True, SUB),
-                 ("約0.81 Wh", 48, True, GREEN),
-                 ("約8.5倍の差", 30, True, INK)],
+         center=[("1回あたり", 24, True, INK),
+                 ("約6.9 Wh", 44, True, GREEN), ("vs", 24, True, SUB),
+                 ("約0.81 Wh", 44, True, GREEN),
+                 ("差は約6.1 Wh", 26, True, INK),
+                 ("約8.5倍", 26, True, INK)],
          caption="この質問の推定。モードの選び方でここまで変わる"),
-    dict(left=(NEON, 60.0, 60.0), right=(HELIUM, 44.0, 44.0), dur=5.0, fps=4,
-         center=[("今日の合計も", 30, True, INK),
-                 ("換算で見える", 30, True, INK),
-                 ("スマホ充電およそ4回分", 22, False, SUB),
-                 ("電気代 約1.8円", 22, False, SUB)],
-         caption="パネルで今日の合計と身近な換算を確認できる"),
+    dict(left=(NEON, 55.5, 55.5), right=(HELIUM, 41.0, 41.0), dur=6.5, fps=4,
+         center=[("電気代にすると", 26, True, INK),
+                 ("約0.21円/回", 34, True, GREEN),
+                 ("vs", 22, True, SUB),
+                 ("約0.025円/回", 34, True, GREEN),
+                 ("1日10回 × 30日なら", 21, False, SUB),
+                 ("約64円 vs 約7.5円", 28, True, INK),
+                 ("差は約57円/月", 24, True, INK)],
+         caption="電気代は1kWh 31円で換算した推定"),
+    dict(left=(NEON, 55.5, 55.5), right=(HELIUM, 41.0, 41.0), dur=5.0, fps=4,
+         center=[("スマホ充電にすると", 24, True, INK),
+                 ("約46%分", 40, True, GREEN), ("vs", 22, True, SUB),
+                 ("約5%分", 40, True, GREEN),
+                 ("1回の質問で、ここまで差が出る", 20, False, SUB)],
+         caption="スマホの電池15Whで換算した推定"),
     dict(left=(HELIUM, 1.0, 1.0), right=(HELIUM, 17.0, 17.0), dur=4.0, fps=4,
-         center=[("重いモードの", 32, True, INK),
-                 ("瞬間に見えるから", 32, True, INK),
-                 ("軽いモードへ", 32, True, GREEN),
-                 ("戻せる", 32, True, GREEN)],
+         center=[("重いモードの", 30, True, INK),
+                 ("瞬間に見えるから", 30, True, INK),
+                 ("軽いモードへ", 30, True, GREEN),
+                 ("戻せる", 30, True, GREEN)],
          caption="Gemini電力メーター：使うその場で可視化する"),
 ]
 
@@ -91,7 +100,7 @@ def extract(tag, src, start, end, dur, fps):
 def phone(frame_path):
     im = Image.open(frame_path).convert("RGB")
     im = im.crop((0, 112, im.width, 1452))  # ステータス/URL/ツールバーを切る
-    ph = 528
+    ph = 640
     pw = int(im.width * ph / im.height)
     im = im.resize((pw, ph), Image.LANCZOS)
     mask = Image.new("L", (pw, ph), 0)
@@ -100,7 +109,7 @@ def phone(frame_path):
 
 def draw_phone(img, d, frame_path, cx, label, filled):
     ph_im, mask, pw, ph = phone(frame_path)
-    x, y = cx - pw // 2, 84
+    x, y = cx - pw // 2, 96
     # ラベルピル
     tw = d.textlength(label, font=F(24, True))
     lx0, lx1 = cx - tw / 2 - 26, cx + tw / 2 + 26
@@ -118,8 +127,8 @@ def draw_phone(img, d, frame_path, cx, label, filled):
 def compose(left_path, right_path, scene):
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
-    draw_phone(img, d, left_path, 215, "Neon 高", True)
-    draw_phone(img, d, right_path, 945, "ヘリウム 標準", False)
+    draw_phone(img, d, left_path, 198, "Neon 高", True)
+    draw_phone(img, d, right_path, 962, "ヘリウム 標準", False)
     # 中央の比較テキスト（縦中央そろえ）
     lines = scene["center"]
     heights = [int(size * 1.45) for _, size, _, _ in lines]

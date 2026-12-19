@@ -10,8 +10,8 @@
   root.innerHTML = `
 <style>
   /* 陽だまりの計器（design-uiux-v2 §2） */
-  :host{all:initial;--sun:#FFD43B;--sun-edge:#E0B400;--sun-ink:#1F1A08;--paper:rgba(255,251,234,.92);--ink:#22201A;--sub:#6B6450;--line:rgba(34,32,26,.12);--leaf:#2F7D4F;--leaf-soft:#E3F1E6;--amber:#B7791F;--gauge:linear-gradient(90deg,#7CCB93 0%,#FFD43B 50%,#E8A33A 100%);--glass:var(--paper);--brass:var(--amber);--card:rgba(34,32,26,.05);--shadow:0 4px 20px rgba(120,90,0,.14),0 1px 3px rgba(120,90,0,.08)}
-  @media(prefers-color-scheme:dark){:host{--sun:#2B2612;--sun-edge:#F5C518;--sun-ink:#FFE58A;--paper:rgba(27,26,21,.92);--ink:#F1ECDD;--sub:#B3AB93;--line:rgba(241,236,221,.14);--leaf:#7CCB93;--leaf-soft:rgba(124,203,147,.12);--amber:#F0B35A;--gauge:linear-gradient(90deg,#5FAF7A 0%,#E9C23A 50%,#E39A3A 100%);--card:rgba(241,236,221,.06);--shadow:0 4px 20px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.25)}}
+  :host{all:initial;--sun:#FFD43B;--sun-edge:#E0B400;--sun-ink:#1F1A08;--paper:rgba(255,251,234,.92);--ink:#22201A;--sub:#6B6450;--line:rgba(34,32,26,.12);--leaf:#2F7D4F;--leaf-soft:#E3F1E6;--amber:#B7791F;--gauge:linear-gradient(90deg,#2F7D4F 0%,#5FAF7A 38%,#CDEBD6 72%,#FFFFFF 100%);--glass:var(--paper);--brass:var(--amber);--card:rgba(34,32,26,.05);--shadow:0 4px 20px rgba(120,90,0,.14),0 1px 3px rgba(120,90,0,.08)}
+  @media(prefers-color-scheme:dark){:host{--sun:#2B2612;--sun-edge:#F5C518;--sun-ink:#FFE58A;--paper:rgba(27,26,21,.92);--ink:#F1ECDD;--sub:#B3AB93;--line:rgba(241,236,221,.14);--leaf:#7CCB93;--leaf-soft:rgba(124,203,147,.12);--amber:#F0B35A;--gauge:linear-gradient(90deg,#3FA463 0%,#7CCB93 38%,#D9F2E0 72%,#FFFFFF 100%);--card:rgba(241,236,221,.06);--shadow:0 4px 20px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.25)}}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   [hidden]{display:none!important}
   .wrap{display:flex;flex-direction:column;align-items:flex-end;gap:8px;font:13px/1.5 "Hiragino Sans","Yu Gothic UI",Meiryo,-apple-system,sans-serif;color:var(--ink)}
@@ -19,8 +19,8 @@
   /* バッジ2行: 上段「軽い質問の 23 倍」下段「今日 約7.3 Wh・2回」 */
   .badge{pointer-events:auto;appearance:none;-webkit-appearance:none;display:flex;align-items:center;gap:8px;background:var(--sun);color:var(--sun-ink);border:1.5px solid var(--sun-edge);border-radius:999px;min-height:44px;padding:5px 14px 5px 10px;box-shadow:0 2px 10px rgba(120,90,0,.18);font:inherit;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1),box-shadow 180ms ease-out}
   .badge:active{transform:scale(.97) translateY(1px);transition-duration:90ms;transition-timing-function:ease-out}
-  .badge.pop{animation:gm-pop 320ms cubic-bezier(.34,1.56,.64,1)}
-  @keyframes gm-pop{0%{transform:scale(1)}40%{transform:scale(1.14)}75%{transform:scale(.97)}100%{transform:scale(1)}}
+  .badge.pop{animation:gm-pop 550ms cubic-bezier(.22,1,.36,1)}
+  @keyframes gm-pop{0%{background:#FFFFFF;color:#17301F;transform:scale(1.24);box-shadow:0 0 22px rgba(255,255,255,.95),0 0 34px rgba(124,203,147,.55)}55%{transform:scale(.92)}100%{transform:scale(1)}}
   .badge:focus-visible,.close:focus-visible,.btn:focus-visible,.guide:focus-visible,.guide-x:focus-visible,summary:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
   .logo{width:18px;height:18px;flex-shrink:0;fill:none;stroke:var(--sun-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
   .logo.leaf{stroke:var(--leaf)}
@@ -33,9 +33,9 @@
   .b-sub .gen-num{display:inline-block;min-width:4.5ch;text-align:right;font-variant-numeric:tabular-nums}
   .chev{font-size:10px;line-height:1;color:var(--sub)}
   /* 増分チップ: 押せない（pointer-events:none） */
-  .chip{pointer-events:none;background:var(--leaf-soft);color:var(--leaf);border-radius:999px;padding:4px 12px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;opacity:0;transform:translateY(6px);transition:opacity 200ms ease-out,transform 200ms ease-out}
-  .chip.show{opacity:1;transform:none}
-  .chip.out{opacity:0;transform:translateY(-8px);transition:opacity 280ms ease-in,transform 280ms ease-in}
+  .chip{pointer-events:none;background:var(--leaf-soft);color:var(--leaf);border:1px solid rgba(47,125,79,.35);border-radius:999px;padding:4px 12px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;opacity:0;box-shadow:0 4px 14px rgba(47,125,79,.22)}
+  .chip.show{animation:gm-float-up 2400ms cubic-bezier(.22,1,.36,1) forwards}
+  @keyframes gm-float-up{0%{opacity:0;transform:translateY(6px) scale(.9)}12%{opacity:1;transform:translateY(-10px) scale(1.12)}30%{opacity:1;transform:translateY(-22px) scale(1)}75%{opacity:1;transform:translateY(-34px) scale(1)}100%{opacity:0;transform:translateY(-48px) scale(1)}}
   .chip.partial{color:var(--sub)}
   .live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .guide-row{pointer-events:auto;display:flex;align-items:center;gap:2px}
@@ -64,12 +64,14 @@
   .warn{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:11.5px;line-height:1.5;color:var(--sub)}
   .heavy{background:var(--card);border-radius:12px;padding:7px 10px;font-size:12px;font-weight:700;display:flex;justify-content:space-between;align-items:center;font-variant-numeric:tabular-nums}
   /* 対数ゲージ（×1左端・×10中央・×100右端）と推定幅バー */
-  .gauge{position:relative;height:6px;border-radius:3px;background:var(--gauge);margin-top:6px}
-  .gauge-dot{position:absolute;top:50%;width:10px;height:10px;border-radius:50%;background:var(--paper);border:2px solid var(--ink);transform:translate(-50%,-50%);transition:left 400ms cubic-bezier(.22,1,.36,1)}
+  .gauge{position:relative;height:6px;border-radius:3px;background:var(--gauge);margin-top:6px;box-shadow:inset 0 0 0 1px rgba(34,32,26,.18)}
+  .gauge::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(110deg,transparent 25%,rgba(255,255,255,.55) 50%,transparent 75%);background-size:200% 100%;animation:gm-sheen 2.4s linear infinite}
+  @keyframes gm-sheen{from{background-position:120% 0}to{background-position:-80% 0}}
+  .gauge-dot{position:absolute;z-index:2;top:50%;width:12px;height:12px;border-radius:50%;background:#1F5C38;border:2px solid #FFFFFF;box-shadow:0 0 0 1.5px var(--ink),0 1px 4px rgba(0,0,0,.3);transform:translate(-50%,-50%);transition:left 400ms cubic-bezier(.22,1,.36,1)}
   .gauge-scale{display:flex;justify-content:space-between;font-size:10px;color:var(--sub)}
   .widthbar{position:relative;height:6px;border-radius:3px;background:var(--card)}
   .widthbar .seg{position:absolute;top:0;height:100%;border-radius:3px;background:var(--gauge);opacity:.75}
-  .widthbar .dot2{position:absolute;top:50%;width:10px;height:10px;border-radius:50%;background:var(--paper);border:2px solid var(--ink);transform:translate(-50%,-50%)}
+  .widthbar .dot2{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;background:#1F5C38;border:2px solid #FFFFFF;box-shadow:0 0 0 1.5px var(--ink),0 1px 4px rgba(0,0,0,.3);transform:translate(-50%,-50%)}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .card{background:var(--card);border-radius:14px;padding:10px 12px;animation:gm-card 160ms ease-out both}
   .grid2 .card:nth-child(2){animation-delay:40ms}
@@ -111,7 +113,8 @@
     .badge.gen .logo{animation:none}
     .badge.pop{animation:gm-fade 120ms ease-out}
     .chip{transition:opacity 120ms ease-out;transform:none}
-    .chip.out{transition:opacity 120ms ease-out;transform:none}
+    .chip.show{animation:none;opacity:1;transform:none}
+    .gauge::after{animation:none}
     .panel.opening,.panel.closing,.card{animation:gm-fade 120ms ease-out}
     @keyframes gm-fade{from{opacity:0}to{opacity:1}}
   }
@@ -770,13 +773,14 @@
       : `+${wh} Wh${chipState.count > 1 ? '（' + chipState.count + '件）' : ''}`;
     if (chipState.partial) chip.classList.add('partial'); else chip.classList.remove('partial');
     chip.hidden = false;
-    chip.classList.remove('out');
+    chip.classList.remove('show');
+    void chip.offsetWidth; // 合算時も浮き上がりアニメーションを再始動
     chip.classList.add('show');
     if (!partial && !reduced()) {
       badge.classList.remove('pop');
       void badge.offsetWidth;
       badge.classList.add('pop');
-      setTimeout(() => badge.classList.remove('pop'), 340);
+      setTimeout(() => badge.classList.remove('pop'), 570);
     }
     live.textContent = `この質問 約${GE.sig2(wMwh)} Wh。今日 約${GE.sig2(todayWh * 1000)} Wh`;
     clearTimeout(chipState.t1);
@@ -788,9 +792,9 @@
         chipState.visible = false;
       }, 2200);
     } else {
-      chipState.t1 = setTimeout(() => { chip.classList.remove('show'); chip.classList.add('out'); }, 2120);
+      // gm-float-up が2400msでフェードアウトまで担う
       chipState.t2 = setTimeout(() => {
-        chip.classList.remove('out');
+        chip.classList.remove('show');
         chip.hidden = true;
         chipState.visible = false;
       }, 2400);

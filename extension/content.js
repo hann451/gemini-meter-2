@@ -14,7 +14,6 @@
     + '<span class="spk" aria-hidden="true" style="--sx:22px;--sy:11px"></span>'
     + '<span class="spk" aria-hidden="true" style="--sx:18px;--sy:-13px"></span>';
   const BADGE_LOGO = LOGO.replace('><svg', '>' + RING_SPK + '<svg');
-  const BUDDY = `<span class="buddy" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${LEAF_PATH}"/></svg></span>`;
   root.innerHTML = `
 <style>
   /* 白基調＋緑バッジ（レビュー§1案A）。旧トークン名は別名で残す */
@@ -38,45 +37,28 @@
   .lg{display:inline-flex;width:18px;height:18px;flex-shrink:0;position:relative}
   .lg svg{width:100%;height:100%;overflow:visible}
   .lg .lf-all{transform-box:view-box;transform-origin:50% 88%}
-  /* アニメーション v2（design-animation-v2-claude）: 相棒の葉・風・計算中の発光。
-     動かすのは transform と opacity だけ。周期は量に連動させない。 */
-  .buddy{position:absolute;right:calc(100% + 6px);top:50%;width:14px;height:14px;margin-top:-11px;pointer-events:none;transform-origin:50% 90%}
-  .buddy svg{width:100%;height:100%;fill:#A8D5AE;stroke:#276A42;stroke-width:1.8;stroke-linejoin:round}
-  .buddy-sh{position:absolute;right:calc(100% + 7px);top:50%;margin-top:9px;width:12px;height:3px;border-radius:50%;background:rgba(31,70,45,.28);pointer-events:none}
-  .badge-wrap.idle .buddy{animation:gm-buddy-float 3200ms cubic-bezier(.45,0,.55,1) infinite;will-change:transform}
-  .badge-wrap.idle .buddy-sh{animation:gm-buddy-shadow 3200ms cubic-bezier(.45,0,.55,1) infinite}
-  @keyframes gm-buddy-float{0%,100%{transform:translateY(0) rotate(-8deg)}50%{transform:translateY(-6px) rotate(8deg)}}
-  @keyframes gm-buddy-shadow{0%,100%{transform:scaleX(1);opacity:1}50%{transform:scaleX(.55);opacity:.45}}
+  /* アニメーション v3（実機フィードバック2026-12-19）: 枠の外に緑要素は置かない。
+     葉は枠内のロゴだけ。風は右→左で、葉ロゴが左へ飛び出して消え、
+     少し間をおいて右から風に乗って戻り定位置に収まる。transform/opacityのみ。 */
   .badge-wrap.idle .lg .lf-all{animation:gm-leaf-float 3200ms cubic-bezier(.45,0,.55,1) infinite}
   @keyframes gm-leaf-float{0%,100%{transform:translateY(0) rotate(-6deg)}50%{transform:translateY(-2.5px) rotate(6deg)}}
-  .badge-wrap.sleep .buddy,.badge-wrap.sleep .buddy-sh,.badge-wrap.sleep .lg .lf-all{animation-play-state:paused}
-  .wind{position:absolute;right:100%;top:2px;width:0;height:0;pointer-events:none}
-  .wind i{position:absolute;right:0;height:1.5px;width:34px;border-radius:2px;background:#6FA582;opacity:0}
-  .wind i:nth-child(1){top:4px}
-  .wind i:nth-child(2){top:14px;width:26px}
-  .wind i:nth-child(3){top:24px;width:40px}
-  .badge-wrap.gust .wind i{animation:gm-wind 700ms cubic-bezier(.3,0,.4,1) both}
-  .badge-wrap.gust .wind i:nth-child(2){animation-delay:90ms}
-  .badge-wrap.gust .wind i:nth-child(3){animation-delay:180ms}
-  @keyframes gm-wind{0%{opacity:0;transform:translateX(30px) scaleX(.3)}25%{opacity:.6}100%{opacity:0;transform:translateX(-110px) scaleX(1)}}
-  .badge-wrap.gust .buddy{animation:gm-buddy-gust 1100ms cubic-bezier(.34,1.56,.64,1) both}
-  @keyframes gm-buddy-gust{0%{transform:none}22%{transform:translate(-9px,-3px) rotate(-32deg)}60%{transform:translate(2px,0) rotate(6deg)}100%{transform:none}}
-  .badge-wrap.gust .lg .lf-all{animation:gm-leaf-gust 1000ms both}
-  @keyframes gm-leaf-gust{0%{transform:none}22%{transform:rotate(-22deg) translateX(-1px);animation-timing-function:cubic-bezier(.34,1.56,.64,1)}100%{transform:none}}
-  .gust-leaf{position:fixed;top:var(--gy,96px);left:var(--gx0,0px);width:16px;height:16px;margin:-8px 0 0 -8px;pointer-events:none;z-index:1;opacity:0}
-  .gust-leaf svg{width:100%;height:100%;fill:#A8D5AE;stroke:#276A42;stroke-width:1.8}
-  .gust-leaf.go{animation:gm-gl-x 4200ms cubic-bezier(.25,.1,.35,1) forwards;will-change:transform,opacity}
-  .gust-leaf.go .gl-y{display:block;animation:gm-gl-y 1400ms cubic-bezier(.45,0,.55,1) 3}
-  @keyframes gm-gl-x{0%{opacity:0;transform:translateX(0)}6%{opacity:.9}85%{opacity:.75}100%{opacity:0;transform:translateX(calc(-1 * var(--gdx,480px)))}}
-  @keyframes gm-gl-y{0%,100%{transform:translateY(0) rotate(0)}25%{transform:translateY(-14px) rotate(-120deg)}50%{transform:translateY(4px) rotate(-220deg)}75%{transform:translateY(12px) rotate(-300deg)}}
+  .badge-wrap.sleep .lg .lf-all{animation-play-state:paused}
+  .wind{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
+  .wind i{position:absolute;right:-44px;height:2px;width:38px;border-radius:2px;background:rgba(255,255,255,.75);opacity:0}
+  .wind i:nth-child(1){top:9px}
+  .wind i:nth-child(2){top:20px;width:28px}
+  .wind i:nth-child(3){top:31px;width:44px}
+  .badge-wrap.gust .wind i{animation:gm-wind 3400ms cubic-bezier(.3,0,.4,1) both}
+  .badge-wrap.gust .wind i:nth-child(2){animation-delay:120ms}
+  .badge-wrap.gust .wind i:nth-child(3){animation-delay:240ms}
+  @keyframes gm-wind{0%{opacity:0;transform:translateX(0) scaleX(.4)}4%{opacity:.55}22%{opacity:.5;transform:translateX(-290px) scaleX(1)}26%,52%{opacity:0;transform:translateX(-310px) scaleX(1)}56%{opacity:0;transform:translateX(0) scaleX(.4)}60%{opacity:.55}84%{opacity:.5;transform:translateX(-290px) scaleX(1)}88%,100%{opacity:0;transform:translateX(-310px) scaleX(1)}}
+  .badge-wrap.gust .lg{z-index:2;animation:gm-leaf-gust 3400ms both;will-change:transform,opacity}
+  @keyframes gm-leaf-gust{0%{opacity:1;transform:none}6%{opacity:1;transform:translate(2px,-1px) rotate(-12deg)}14%{opacity:1;transform:translate(-16px,-5px) rotate(-32deg);animation-timing-function:cubic-bezier(.55,0,.85,.35)}26%{opacity:1;transform:translate(-72px,-14px) rotate(-80deg)}32%,50%{opacity:0;transform:translate(-104px,-18px) rotate(-120deg)}54%{opacity:0;transform:translate(196px,-10px) rotate(42deg)}60%{opacity:1;transform:translate(172px,-8px) rotate(28deg);animation-timing-function:cubic-bezier(.25,.6,.35,1)}72%{opacity:1;transform:translate(104px,3px) rotate(-14deg)}84%{opacity:1;transform:translate(40px,-4px) rotate(10deg)}93%{opacity:1;transform:translate(-4px,1px) rotate(-6deg)}100%{opacity:1;transform:none}}
   .ring{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;border-radius:50%;border:2px solid transparent;border-top-color:#FFE58A;border-bottom-color:rgba(255,229,138,.45);opacity:0;transform:scale(.7);transition:opacity 200ms ease-out,transform 260ms cubic-bezier(.34,1.56,.64,1);pointer-events:none}
   .badge.gen .ring{opacity:1;transform:scale(1);animation:gm-ring 900ms linear infinite}
   @keyframes gm-ring{from{transform:rotate(0)}to{transform:rotate(360deg)}}
   .badge.gen .lg .bt{transform-box:fill-box;transform-origin:50% 50%;animation:gm-zap 1400ms steps(1,end) infinite}
   @keyframes gm-zap{0%{opacity:.55;transform:scale(1)}4%{opacity:1;transform:scale(1.25)}9%{opacity:.55;transform:scale(1)}14%{opacity:1;transform:scale(1.25)}20%,100%{opacity:.55;transform:scale(1)}}
-  .halo{position:absolute;inset:-3px;border-radius:999px;pointer-events:none;opacity:0;box-shadow:0 0 14px 4px rgba(255,214,90,.55),0 0 0 2px rgba(255,229,138,.7)}
-  .badge-wrap.gen .halo{animation:gm-halo 1400ms steps(1,end) infinite}
-  @keyframes gm-halo{0%{opacity:.15}4%{opacity:.9}9%{opacity:.25}14%{opacity:.8}20%,100%{opacity:.15}}
   .spk{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:#FFF3B8;box-shadow:0 0 4px 1px rgba(255,214,90,.8);opacity:0;pointer-events:none}
   .badge.gen .spk{animation:gm-spk 900ms cubic-bezier(.55,0,.85,.35) infinite}
   .badge.gen .spk:nth-of-type(3){animation-delay:225ms}
@@ -88,10 +70,8 @@
   .lg .lf{transform-box:fill-box;transform-origin:50% 90%}
   .badge.gen .lg .lf{animation:gm-shiver 140ms linear infinite}
   @keyframes gm-shiver{0%,100%{transform:translateX(0) rotate(0)}25%{transform:translateX(-.7px) rotate(-2deg)}75%{transform:translateX(.7px) rotate(2deg)}}
-  .badge-wrap.gen .buddy{animation:gm-buddy-hop 600ms cubic-bezier(.3,0,.4,1) infinite}
-  .badge-wrap.gen .buddy-sh{animation:gm-buddy-shadow 600ms cubic-bezier(.3,0,.4,1) infinite}
-  .badge-wrap.done .buddy{animation:gm-buddy-hop 380ms cubic-bezier(.3,0,.4,1) 1}
-  @keyframes gm-buddy-hop{0%,100%{transform:translateY(0) rotate(-6deg)}45%{transform:translateY(-5px) rotate(10deg)}}
+  .badge-wrap.done .lg{animation:gm-leaf-hop 380ms cubic-bezier(.3,0,.4,1) 1}
+  @keyframes gm-leaf-hop{0%,100%{transform:translateY(0) rotate(-6deg)}45%{transform:translateY(-5px) rotate(10deg)}}
   .lg .bt path{transition:stroke 300ms ease-out,fill 300ms ease-out}
   .badge.gen .lg .bt path{stroke:#FFE58A}
   /* 生成中はバッジ下辺の進み具合バー1本だけ（§3.1） */
@@ -185,12 +165,11 @@
   .note{border-top:1px solid var(--line);padding-top:10px;font-size:11px;line-height:1.55;color:var(--sub);margin:0}
   @media(prefers-reduced-motion:reduce){
     .badge,.close,.btn,.bar i,.gauge-dot,.gauge-fill,.gen-bar,.badge.gen-det .gen-bar-fill{transition:none}
-    .buddy,.buddy-sh,.lg .lf-all,.lg .lf,.lg .bt,.ring,.halo,.spk,.wind i{animation:none!important}
-    .gust-leaf,.wind{display:none}
+    .lg,.lg .lf-all,.lg .lf,.lg .bt,.ring,.spk,.wind i{animation:none!important}
+    .wind{display:none}
     .spk{opacity:0}
     .ring{transition:none}
     .badge.gen .ring{opacity:1;transform:none}
-    .badge-wrap.gen .halo{opacity:.6}
     .lg .bt path{transition:none}
     .badge.gen-indet .gen-bar{opacity:0}
     .badge.gen-indet .gen-bar-fill,.gen-dots{animation:none}
@@ -204,17 +183,12 @@
 </style>
 <div class="wrap">
   <div class="badge-wrap">
-    <span class="halo" aria-hidden="true"></span>
-    ${BUDDY}
-    <span class="buddy-sh" aria-hidden="true"></span>
     <button type="button" class="badge" aria-expanded="false" aria-controls="gm-panel" aria-busy="false">
       ${BADGE_LOGO}
       <span class="b-text"><span class="b-mult">—</span><span class="b-sub"></span></span>
       <span class="chev" aria-hidden="true">▾</span>
-      <span class="gen-bar" aria-hidden="true"><span class="gen-bar-fill"></span></span>
+      <span class="wind" aria-hidden="true"><i></i><i></i><i></i></span><span class="gen-bar" aria-hidden="true"><span class="gen-bar-fill"></span></span>
     </button>
-    <span class="wind" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="gust-leaf" aria-hidden="true" hidden><span class="gl-y"><svg viewBox="0 0 24 24"><path d="${LEAF_PATH}"/></svg></span></span>
     <div class="chip" aria-hidden="true" hidden></div>
   </div>
   <span class="live" aria-live="polite"></span>
@@ -306,7 +280,6 @@
   const live = root.querySelector('.live');
   const chev = root.querySelector('.chev');
   const badgeWrap = root.querySelector('.badge-wrap');
-  const gustLeaf = root.querySelector('.gust-leaf');
   const panel = root.querySelector('#gm-panel');
   const closeBtn = root.querySelector('.close');
   const f = k => root.querySelector(`[data-f="${k}"]`);
@@ -401,7 +374,7 @@
   closeBtn.addEventListener('click', () => { setOpen(false); badge.focus(); });
 
   /* 葉アニメーションのJSつなぎ（design-animation-claude §2・§3・§5）。
-     待機の揺れは入力後5秒〜10分だけ。風は決め打ち間隔で最大8回/ページ。
+     待機の浮遊は枠内の葉ロゴだけ。風は右→左、決め打ち間隔で最大40回/ページ。
      タイマーはガスト・入力の静まり待ち・後片付けが各1本（setIntervalは増やさない）。 */
   const gen = { eids: new Map(), timer: 0, startT: 0, lo: 0, hi: 0, shown: 0, center: 0, hasOutput: false, pendingEnd: false, pendingTimer: 0, barTimer: 0, consumed: new Set() };
   const GUST_GAPS = [45, 70, 55, 90, 60, 75]; // 秒。決め打ちの数列を順に回す
@@ -443,33 +416,14 @@
   const stopGust = () => {
     clearTimeout(gustCleanTimer);
     badgeWrap.classList.remove('gust');
-    gustLeaf.classList.remove('go');
-    gustLeaf.hidden = true;
   };
   const runGust = () => {
     gustTimer = 0;
     if (!canGust()) { scheduleGust(8e3); return; }
     gustCount++;
     badgeWrap.classList.add('gust');
-    const wide = typeof innerWidth === 'number' && innerWidth >= 600;
-    if (wide && typeof badge.getBoundingClientRect === 'function') {
-      const r = badge.getBoundingClientRect();
-      gustLeaf.style.setProperty('--gx0', r.left + 'px');
-      gustLeaf.style.setProperty('--gy', (r.top - 8) + 'px');
-      gustLeaf.style.setProperty('--gdx', Math.min(innerWidth * 0.55, 720) + 'px');
-      gustLeaf.hidden = false;
-      gustLeaf.classList.remove('go');
-      void gustLeaf.offsetWidth;
-      gustLeaf.classList.add('go');
-    }
     clearTimeout(gustCleanTimer);
-    gustCleanTimer = setTimeout(() => {
-      badgeWrap.classList.remove('gust');
-      if (wide) gustCleanTimer = setTimeout(() => {
-        gustLeaf.classList.remove('go');
-        gustLeaf.hidden = true;
-      }, 3150);
-    }, 1100);
+    gustCleanTimer = setTimeout(() => badgeWrap.classList.remove('gust'), 3700);
     scheduleGust(GUST_GAPS[gustIdx++ % GUST_GAPS.length] * 1000);
   };
   if (typeof document.addEventListener === 'function') {
@@ -1086,7 +1040,7 @@
         badgeWrap.classList.remove('done');
         void badge.offsetWidth;
         badge.classList.add('pop');
-        badgeWrap.classList.add('done'); // 相棒の葉の「やった」跳ね380ms（v2 §4）
+        badgeWrap.classList.add('done'); // 葉ロゴの「やった」跳ね380ms
         setTimeout(() => { badge.classList.remove('pop'); badgeWrap.classList.remove('done'); }, 380);
       }
     }

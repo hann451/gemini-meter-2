@@ -244,16 +244,23 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     for (const src of [content, userscript]) {
       // 導線ピル削除（design-animation-claude §1）
       assert.doesNotMatch(src, /モデルを切り替える|guide-row|guideBtn|guideX|GUIDE_MULT|updateGuide|guideNote/);
-      // アニメーションv2（design-animation-v2-claude §1〜§7）
-      const KF = ['gm-buddy-float', 'gm-buddy-shadow', 'gm-leaf-float', 'gm-wind',
-        'gm-buddy-gust', 'gm-leaf-gust', 'gm-gl-x', 'gm-gl-y', 'gm-ring', 'gm-zap',
-        'gm-halo', 'gm-spk', 'gm-gulp', 'gm-shiver', 'gm-buddy-hop'];
+      // アニメーションv3（実機フィードバック2026-12-19: 枠外の緑要素なし、風は右→左、
+      // 葉ロゴが左へ飛び出し右から戻って定位置に収まる）
+      const KF = ['gm-leaf-float', 'gm-wind', 'gm-leaf-gust', 'gm-ring', 'gm-zap',
+        'gm-spk', 'gm-gulp', 'gm-shiver', 'gm-leaf-hop'];
       for (const name of KF) {
         assert.match(src, new RegExp('@keyframes ' + name), name);
       }
       assert.doesNotMatch(src, /gm-leaf-sway|gm-leaf-drift|gm-leaf-sip|gm-bolt-zap|gm-mote-in|leaf-fly/);
+      // 枠の外の緑要素（相棒の葉・背面発光・飛ぶ子葉）は置かない
+      assert.doesNotMatch(src, /buddy|halo|gust-leaf|gustLeaf|gm-gl-/);
+      // 風の筋はバッジ枠内（overflow:hiddenでクリップ）で右→左に流れる
+      assert.match(src, /\.wind\{position:absolute;inset:0;[^}]*overflow:hidden;pointer-events:none\}/);
+      assert.match(src, /@keyframes gm-wind\{.*?translateX\(-290px\)/);
+      // 葉ロゴの往復: 左へ飛び出して消え、右から戻って定位置（transform:none）
+      assert.match(src, /@keyframes gm-leaf-gust\{0%\{opacity:1;transform:none\}.*?translate\(-104px,-18px\).*?translate\(196px,-10px\).*?100%\{opacity:1;transform:none\}\}/);
       // 追加要素は aria-hidden＋pointer-events:none（§7-1）
-      for (const cls of ['buddy', 'buddy-sh', 'halo', 'ring', 'spk', 'gust-leaf', 'wind']) {
+      for (const cls of ['ring', 'spk', 'wind']) {
         assert.match(src, new RegExp('class="' + cls + '"[^>]*aria-hidden="true"'), cls);
         assert.match(src, new RegExp('\\.' + cls + '\\{[^}]*pointer-events:none'), cls);
       }
@@ -267,8 +274,8 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
       assert.equal(src.split('setInterval(').length - 1, 2, 'setIntervalは既存2本のまま');
       // reduced-motionで新規アニメーション停止＋飛ぶ葉/風非表示（§7-4）
       const rm = src.slice(src.indexOf('@media(prefers-reduced-motion:reduce)'));
-      assert.match(rm, /\.buddy,\.buddy-sh,\.lg \.lf-all,\.lg \.lf,\.lg \.bt,\.ring,\.halo,\.spk,\.wind i\{animation:none!important\}/);
-      assert.match(rm, /\.gust-leaf,\.wind\{display:none\}/);
+      assert.match(rm, /\.lg,\.lg \.lf-all,\.lg \.lf,\.lg \.bt,\.ring,\.spk,\.wind i\{animation:none!important\}/);
+      assert.match(rm, /\.wind\{display:none\}/);
       // 新規keyframesはtransform/opacityのみ
       for (const name of KF) {
         const start = src.indexOf('@keyframes ' + name);
@@ -294,18 +301,17 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
       return out;
     };
     const kfC = kfOf(content), kfU = kfOf(userscript);
-    for (const name of ['gm-buddy-float', 'gm-buddy-shadow', 'gm-leaf-float', 'gm-wind',
-      'gm-buddy-gust', 'gm-leaf-gust', 'gm-gl-x', 'gm-gl-y', 'gm-ring', 'gm-zap',
-      'gm-halo', 'gm-spk', 'gm-gulp', 'gm-shiver', 'gm-buddy-hop']) {
+    for (const name of ['gm-leaf-float', 'gm-wind', 'gm-leaf-gust', 'gm-ring', 'gm-zap',
+      'gm-spk', 'gm-gulp', 'gm-shiver', 'gm-leaf-hop']) {
       assert.equal(kfU[name], kfC[name], name);
     }
-    for (const name of ['gm-buddy-float', 'gm-ring', 'gm-zap', 'gm-halo', 'gm-spk', 'gm-gulp', 'gm-gl-x']) {
+    for (const name of ['gm-leaf-float', 'gm-ring', 'gm-zap', 'gm-spk', 'gm-gulp', 'gm-leaf-gust']) {
       assert.ok(kfC[name] && kfU[name], name + ' が両方にある');
     }
     // バージョン上げ（§7-7、原因Aの再発防止）
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../extension/manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '2.5.0');
-    assert.match(userscript, /^\/\/ @version\s+2\.6\.0$/m);
+    assert.equal(manifest.version, '2.6.0');
+    assert.match(userscript, /^\/\/ @version\s+2\.7\.0$/m);
     assert.doesNotMatch(content, /今日の推定|軽いモードに戻す|\.logo\.leaf/);
     assert.match(content, /location\.reload\(\)/);
     // 注記は e1/v1・popup で同一文言

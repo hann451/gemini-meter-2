@@ -185,7 +185,26 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     assert.match(getNode('[data-f="avgMult"]').textContent, /軽い質問の約15倍/);
     assert.match(getNode('[data-f="ha"]').textContent, /エアコン/);
 
-    const { multWords, modeLabel } = sandbox.window.__gemMeter;
+    const { multWords, modeLabel, gustFrame, GUST_DUR } = sandbox.window.__gemMeter;
+    // 風アニメーションv4: 連続関数の単体検証（位置・速度の連続性、行き過ぎ、収束）
+    assert.equal(GUST_DUR, 4.75);
+    const f0 = gustFrame(0), fOut = gustFrame(1.25), fIn = gustFrame(1.85), fEnd = gustFrame(GUST_DUR);
+    assert.ok(Math.abs(f0.x) < 1e-9 && Math.abs(f0.y) < 1e-9 && f0.rot === 0 && f0.o === 1);
+    assert.ok(Math.abs(fOut.x + 126) < 1e-6 && fOut.o === 0, '左へ飛び出して消える');
+    assert.ok(Math.abs(fIn.x - 212) < 1e-6 && fIn.o === 0, '右側から戻り始める');
+    assert.deepEqual([fEnd.x, fEnd.y, fEnd.rot, fEnd.o], [0, 0, 0, 1], '定位置に収まる');
+    let prev = gustFrame(0), prevV = null, minX = Infinity;
+    for (let t = 0.001; t <= GUST_DUR; t += 0.001) {
+      const fr = gustFrame(t), v = (fr.x - prev.x) / 0.001;
+      assert.ok(Math.abs(fr.x - prev.x) < 1.2, `位置が跳ばない t=${t}`);
+      assert.ok(Math.abs(fr.rot - prev.rot) < 0.8, `回転が跳ばない t=${t}`);
+      if (prevV !== null) assert.ok(Math.abs(v - prevV) < 15, `速度が跳ばない t=${t}`);
+      assert.ok(fr.o >= 0 && fr.o <= 1);
+      for (const w of fr.wind) assert.ok(w.o >= 0 && w.o <= 0.5);
+      if (t > 1.85) minX = Math.min(minX, fr.x);
+      prev = fr; prevV = v;
+    }
+    assert.ok(minX < -1 && minX > -6, `行き過ぎは小さく減衰する (${minX})`);
     assert.equal(multWords(1.49), '軽い質問なみ');
     assert.equal(multWords(1.5), '軽い質問の約1.5倍');
     assert.equal(multWords(3.24), '軽い質問の約3.2倍');
@@ -244,10 +263,10 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     for (const src of [content, userscript]) {
       // 導線ピル削除（design-animation-claude §1）
       assert.doesNotMatch(src, /モデルを切り替える|guide-row|guideBtn|guideX|GUIDE_MULT|updateGuide|guideNote/);
-      // アニメーションv3（実機フィードバック2026-12-19: 枠外の緑要素なし、風は右→左、
-      // 葉ロゴが左へ飛び出し右から戻って定位置に収まる）
-      const KF = ['gm-leaf-float', 'gm-wind', 'gm-leaf-gust', 'gm-ring', 'gm-zap',
-        'gm-spk', 'gm-gulp', 'gm-shiver', 'gm-leaf-hop'];
+      // アニメーションv4（実機フィードバック2026-12-19: 枠外の緑要素なし、風は右→左、
+      // 葉ロゴの往復はJS駆動の連続関数、計算中は豆電球がビリビリ震える）
+      const KF = ['gm-leaf-float', 'gm-ring', 'gm-spk', 'gm-leaf-hop',
+        'gm-bulb-buzz', 'gm-bulb-glow', 'gm-fil'];
       for (const name of KF) {
         assert.match(src, new RegExp('@keyframes ' + name), name);
       }
@@ -256,9 +275,17 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
       assert.doesNotMatch(src, /buddy|halo|gust-leaf|gustLeaf|gm-gl-/);
       // 風の筋はバッジ枠内（overflow:hiddenでクリップ）で右→左に流れる
       assert.match(src, /\.wind\{position:absolute;inset:0;[^}]*overflow:hidden;pointer-events:none\}/);
-      assert.match(src, /@keyframes gm-wind\{[\s\S]*?translateX\(-308px\)/);
-      // 葉ロゴの往復: 左へ飛び出して消え、右から戻って定位置（transform:none）
-      assert.match(src, /@keyframes gm-leaf-gust\{[\s\S]*?translate\(-120px,-21px\)[\s\S]*?translate\(212px,-14px\)[\s\S]*?100%\{opacity:1;transform:none\}\}/);
+      // 葉ロゴの往復はCSSキーフレーム刻みではなくJS駆動の連続関数（gustFrame）
+      assert.doesNotMatch(src, /@keyframes gm-wind|@keyframes gm-leaf-gust|@keyframes gm-zap|@keyframes gm-gulp|@keyframes gm-shiver/);
+      assert.match(src, /const GUST_DUR = 4\.75/);
+      assert.match(src, /const gustFrame = t =>/);
+      assert.match(src, /requestAnimationFrame\(step\)/);
+      assert.match(src, /cancelAnimationFrame\(gustRaf\)/);
+      // 計算中は葉→豆電球（ビリビリ震え＋発光明滅）、確定で葉に戻る
+      assert.match(src, /class="bulb"/);
+      assert.match(src, /\.badge\.gen \.lg \.bulb\{opacity:1/);
+      assert.match(src, /\.badge\.gen \.lg \.lf-all\{opacity:0\}/);
+      assert.match(src, /\.badge\.gen \.lg \.bulb-buzz\{[^}]*animation:gm-bulb-buzz 110ms/);
       // 追加要素は aria-hidden＋pointer-events:none（§7-1）
       for (const cls of ['ring', 'spk', 'wind']) {
         assert.match(src, new RegExp('class="' + cls + '"[^>]*aria-hidden="true"'), cls);
@@ -274,7 +301,9 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
       assert.equal(src.split('setInterval(').length - 1, 2, 'setIntervalは既存2本のまま');
       // reduced-motionで新規アニメーション停止＋飛ぶ葉/風非表示（§7-4）
       const rm = src.slice(src.indexOf('@media(prefers-reduced-motion:reduce)'));
-      assert.match(rm, /\.lg,\.lg \.lf-all,\.lg \.lf,\.lg \.bt,\.ring,\.spk,\.wind i\{animation:none!important\}/);
+      assert.match(rm, /\.lg,\.lg \.lf-all,\.lg \.lf,\.lg \.bt,\.lg \.bulb,\.lg \.bulb-buzz,\.lg \.bulb-glow,\.lg \.fil,\.ring,\.spk,\.wind i\{animation:none!important\}/);
+      // reduced-motionでは豆電球の静的表示のみ（遷移なし）
+      assert.match(rm, /\.lg \.lf-all,\.lg \.bulb\{transition:none\}/);
       assert.match(rm, /\.wind\{display:none\}/);
       // 新規keyframesはtransform/opacityのみ
       for (const name of KF) {
@@ -301,17 +330,22 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
       return out;
     };
     const kfC = kfOf(content), kfU = kfOf(userscript);
-    for (const name of ['gm-leaf-float', 'gm-wind', 'gm-leaf-gust', 'gm-ring', 'gm-zap',
-      'gm-spk', 'gm-gulp', 'gm-shiver', 'gm-leaf-hop']) {
+    for (const name of ['gm-leaf-float', 'gm-ring', 'gm-spk', 'gm-leaf-hop',
+      'gm-bulb-buzz', 'gm-bulb-glow', 'gm-fil']) {
       assert.equal(kfU[name], kfC[name], name);
-    }
-    for (const name of ['gm-leaf-float', 'gm-ring', 'gm-zap', 'gm-spk', 'gm-gulp', 'gm-leaf-gust']) {
       assert.ok(kfC[name] && kfU[name], name + ' が両方にある');
     }
+    // gustFrame（連続関数の数学）も拡張とユーザースクリプトで一致
+    const gustOf = src => {
+      const a = src.indexOf('const GUST_DUR');
+      const b = src.indexOf('\n  };', src.indexOf('const gustFrame', a));
+      return src.slice(a, b).replace(/\s+/g, '');
+    };
+    assert.equal(gustOf(userscript), gustOf(content), 'gustFrame一致');
     // バージョン上げ（§7-7、原因Aの再発防止）
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../extension/manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '2.7.0');
-    assert.match(userscript, /^\/\/ @version\s+2\.8\.0$/m);
+    assert.equal(manifest.version, '2.8.0');
+    assert.match(userscript, /^\/\/ @version\s+2\.9\.0$/m);
     assert.doesNotMatch(content, /今日の推定|軽いモードに戻す|\.logo\.leaf/);
     assert.match(content, /location\.reload\(\)/);
     // 注記は e1/v1・popup で同一文言

@@ -48,12 +48,47 @@
   .wind i:nth-child(1){top:9px}
   .wind i:nth-child(2){top:20px;width:28px}
   .wind i:nth-child(3){top:31px;width:44px}
-  .badge-wrap.gust .wind i{animation:gm-wind 3400ms cubic-bezier(.3,0,.4,1) both}
+  .badge-wrap.gust .wind i{animation:gm-wind 3900ms cubic-bezier(.35,.45,.45,.95) both}
   .badge-wrap.gust .wind i:nth-child(2){animation-delay:120ms}
   .badge-wrap.gust .wind i:nth-child(3){animation-delay:240ms}
-  @keyframes gm-wind{0%{opacity:0;transform:translateX(0) scaleX(.4)}4%{opacity:.55}22%{opacity:.5;transform:translateX(-290px) scaleX(1)}26%,52%{opacity:0;transform:translateX(-310px) scaleX(1)}56%{opacity:0;transform:translateX(0) scaleX(.4)}60%{opacity:.55}84%{opacity:.5;transform:translateX(-290px) scaleX(1)}88%,100%{opacity:0;transform:translateX(-310px) scaleX(1)}}
-  .badge-wrap.gust .lg{z-index:2;animation:gm-leaf-gust 3400ms both;will-change:transform,opacity}
-  @keyframes gm-leaf-gust{0%{opacity:1;transform:none}6%{opacity:1;transform:translate(2px,-1px) rotate(-12deg)}14%{opacity:1;transform:translate(-16px,-5px) rotate(-32deg);animation-timing-function:cubic-bezier(.55,0,.85,.35)}26%{opacity:1;transform:translate(-72px,-14px) rotate(-80deg)}32%,50%{opacity:0;transform:translate(-104px,-18px) rotate(-120deg)}54%{opacity:0;transform:translate(196px,-10px) rotate(42deg)}60%{opacity:1;transform:translate(172px,-8px) rotate(28deg);animation-timing-function:cubic-bezier(.25,.6,.35,1)}72%{opacity:1;transform:translate(104px,3px) rotate(-14deg)}84%{opacity:1;transform:translate(40px,-4px) rotate(10deg)}93%{opacity:1;transform:translate(-4px,1px) rotate(-6deg)}100%{opacity:1;transform:none}}
+  @keyframes gm-wind{
+    0%{opacity:0;transform:translateX(14px) scaleX(.35)}
+    5%{opacity:.28;transform:translateX(-26px) scaleX(.6)}
+    11%{opacity:.5;transform:translateX(-96px) scaleX(.9)}
+    18%{opacity:.48;transform:translateX(-196px) scaleX(1)}
+    25%{opacity:.3;transform:translateX(-268px) scaleX(1)}
+    31%{opacity:0;transform:translateX(-308px) scaleX(.95)}
+    44%{opacity:0;transform:translateX(14px) scaleX(.35)}
+    50%{opacity:.26;transform:translateX(-34px) scaleX(.62)}
+    58%{opacity:.46;transform:translateX(-118px) scaleX(.92)}
+    67%{opacity:.44;transform:translateX(-208px) scaleX(1)}
+    76%{opacity:.26;transform:translateX(-274px) scaleX(1)}
+    84%{opacity:0;transform:translateX(-308px) scaleX(.95)}
+    100%{opacity:0;transform:translateX(-308px) scaleX(.95)}}
+  .badge-wrap.gust .lg{z-index:2;animation:gm-leaf-gust 3900ms both;will-change:transform,opacity}
+  @keyframes gm-leaf-gust{
+    0%{opacity:1;transform:none;animation-timing-function:cubic-bezier(.4,0,.6,1)}
+    5%{opacity:1;transform:translate(3px,-1px) rotate(-10deg);animation-timing-function:cubic-bezier(.45,.05,.7,.45)}
+    10%{opacity:1;transform:translate(-6px,-3px) rotate(-22deg);animation-timing-function:cubic-bezier(.5,.1,.8,.5)}
+    15%{opacity:1;transform:translate(-22px,-7px) rotate(-40deg);animation-timing-function:cubic-bezier(.55,.15,.85,.55)}
+    20%{opacity:.98;transform:translate(-48px,-12px) rotate(-62deg);animation-timing-function:cubic-bezier(.5,.2,.8,.6)}
+    25%{opacity:.9;transform:translate(-80px,-16px) rotate(-88deg);animation-timing-function:cubic-bezier(.4,.3,.7,.8)}
+    29%{opacity:.5;transform:translate(-104px,-19px) rotate(-112deg);animation-timing-function:cubic-bezier(.4,.4,.6,1)}
+    32%{opacity:0;transform:translate(-120px,-21px) rotate(-128deg)}
+    44%{opacity:0;transform:translate(-120px,-21px) rotate(-128deg)}
+    47%{opacity:0;transform:translate(212px,-14px) rotate(38deg);animation-timing-function:cubic-bezier(.35,.45,.55,.95)}
+    51%{opacity:.4;transform:translate(188px,-12px) rotate(30deg);animation-timing-function:cubic-bezier(.3,.5,.5,.95)}
+    55%{opacity:.85;transform:translate(158px,-7px) rotate(22deg);animation-timing-function:cubic-bezier(.3,.55,.5,.95)}
+    60%{opacity:1;transform:translate(126px,0) rotate(12deg);animation-timing-function:cubic-bezier(.35,.6,.5,.95)}
+    65%{opacity:1;transform:translate(96px,5px) rotate(2deg);animation-timing-function:cubic-bezier(.4,.6,.55,.95)}
+    70%{opacity:1;transform:translate(68px,6px) rotate(-6deg);animation-timing-function:cubic-bezier(.4,.65,.55,.95)}
+    75%{opacity:1;transform:translate(42px,3px) rotate(-9deg);animation-timing-function:cubic-bezier(.4,.7,.5,.95)}
+    80%{opacity:1;transform:translate(20px,-2px) rotate(-7deg);animation-timing-function:cubic-bezier(.4,.7,.5,.95)}
+    85%{opacity:1;transform:translate(6px,-3px) rotate(-3deg);animation-timing-function:cubic-bezier(.45,.7,.5,1)}
+    89%{opacity:1;transform:translate(-3px,-1px) rotate(2deg);animation-timing-function:cubic-bezier(.45,.7,.55,1)}
+    93%{opacity:1;transform:translate(-1.2px,.6px) rotate(1deg);animation-timing-function:cubic-bezier(.5,.7,.6,1)}
+    96.5%{opacity:1;transform:translate(.7px,-.2px) rotate(-.5deg);animation-timing-function:cubic-bezier(.5,.8,.6,1)}
+    100%{opacity:1;transform:none}}
   .ring{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;border-radius:50%;border:2px solid transparent;border-top-color:#FFE58A;border-bottom-color:rgba(255,229,138,.45);opacity:0;transform:scale(.7);transition:opacity 200ms ease-out,transform 260ms cubic-bezier(.34,1.56,.64,1);pointer-events:none}
   .badge.gen .ring{opacity:1;transform:scale(1);animation:gm-ring 900ms linear infinite}
   @keyframes gm-ring{from{transform:rotate(0)}to{transform:rotate(360deg)}}
@@ -423,7 +458,7 @@
     gustCount++;
     badgeWrap.classList.add('gust');
     clearTimeout(gustCleanTimer);
-    gustCleanTimer = setTimeout(() => badgeWrap.classList.remove('gust'), 3700);
+    gustCleanTimer = setTimeout(() => badgeWrap.classList.remove('gust'), 4200);
     scheduleGust(GUST_GAPS[gustIdx++ % GUST_GAPS.length] * 1000);
   };
   if (typeof document.addEventListener === 'function') {

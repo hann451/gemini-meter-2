@@ -256,9 +256,9 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
       assert.doesNotMatch(src, /buddy|halo|gust-leaf|gustLeaf|gm-gl-/);
       // 風の筋はバッジ枠内（overflow:hiddenでクリップ）で右→左に流れる
       assert.match(src, /\.wind\{position:absolute;inset:0;[^}]*overflow:hidden;pointer-events:none\}/);
-      assert.match(src, /@keyframes gm-wind\{.*?translateX\(-290px\)/);
+      assert.match(src, /@keyframes gm-wind\{[\s\S]*?translateX\(-308px\)/);
       // 葉ロゴの往復: 左へ飛び出して消え、右から戻って定位置（transform:none）
-      assert.match(src, /@keyframes gm-leaf-gust\{0%\{opacity:1;transform:none\}.*?translate\(-104px,-18px\).*?translate\(196px,-10px\).*?100%\{opacity:1;transform:none\}\}/);
+      assert.match(src, /@keyframes gm-leaf-gust\{[\s\S]*?translate\(-120px,-21px\)[\s\S]*?translate\(212px,-14px\)[\s\S]*?100%\{opacity:1;transform:none\}\}/);
       // 追加要素は aria-hidden＋pointer-events:none（§7-1）
       for (const cls of ['ring', 'spk', 'wind']) {
         assert.match(src, new RegExp('class="' + cls + '"[^>]*aria-hidden="true"'), cls);
@@ -310,8 +310,8 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     }
     // バージョン上げ（§7-7、原因Aの再発防止）
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../extension/manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '2.6.0');
-    assert.match(userscript, /^\/\/ @version\s+2\.7\.0$/m);
+    assert.equal(manifest.version, '2.7.0');
+    assert.match(userscript, /^\/\/ @version\s+2\.8\.0$/m);
     assert.doesNotMatch(content, /今日の推定|軽いモードに戻す|\.logo\.leaf/);
     assert.match(content, /location\.reload\(\)/);
     // 注記は e1/v1・popup で同一文言

@@ -9,39 +9,51 @@
   const LOGO = '<svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c-4.5-1.2-7-4.6-7-9.5C5 6 8.5 3.2 13 3c3.4-.2 6 1.4 6 1.4S18.6 8 17 11.5C15.3 15.2 13.5 18 12 21z"/><path d="M13.2 6.5 9.8 12h2.6l-1.6 5.5 4.4-6.2h-2.7l1.7-4.8z"/></svg>';
   root.innerHTML = `
 <style>
-  /* 陽だまりの計器（design-uiux-v2 §2） */
-  :host{all:initial;--sun:#FFD43B;--sun-edge:#E0B400;--sun-ink:#1F1A08;--paper:rgba(255,251,234,.92);--ink:#22201A;--sub:#6B6450;--line:rgba(34,32,26,.12);--leaf:#2F7D4F;--leaf-soft:#E3F1E6;--amber:#B7791F;--gauge:linear-gradient(90deg,#2F7D4F 0%,#5FAF7A 38%,#CDEBD6 72%,#FFFFFF 100%);--glass:var(--paper);--brass:var(--amber);--card:rgba(34,32,26,.05);--shadow:0 4px 20px rgba(120,90,0,.14),0 1px 3px rgba(120,90,0,.08)}
-  @media(prefers-color-scheme:dark){:host{--sun:#2B2612;--sun-edge:#F5C518;--sun-ink:#FFE58A;--paper:rgba(27,26,21,.92);--ink:#F1ECDD;--sub:#B3AB93;--line:rgba(241,236,221,.14);--leaf:#7CCB93;--leaf-soft:rgba(124,203,147,.12);--amber:#F0B35A;--gauge:linear-gradient(90deg,#3FA463 0%,#7CCB93 38%,#D9F2E0 72%,#FFFFFF 100%);--card:rgba(241,236,221,.06);--shadow:0 4px 20px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.25)}}
+  /* 白基調＋緑バッジ（レビュー§1案A）。旧トークン名は別名で残す */
+  :host{all:initial;--accent:#1F6E46;--accent-ink:#FFFFFF;--accent-sub:#DCEBE2;--accent-edge:transparent;--paper:#FFFFFF;--ink:#1D2A20;--sub:#55665A;--leaf:#276A42;--leaf-soft:#E3F1E6;--line:#D5DFD8;--card:#F2F7F3;--focus:#2F7D4F;--track:#E3EAE5;--fill:#2F7D4F;--sun:var(--accent);--sun-edge:var(--accent-edge);--sun-ink:var(--accent-ink);--amber:var(--fill);--brass:var(--fill);--gauge:var(--fill);--glass:var(--paper);--shadow:0 4px 20px rgba(38,77,52,.13),0 1px 3px rgba(38,77,52,.07)}
+  @media(prefers-color-scheme:dark){:host{--accent:#237A4C;--accent-sub:#DDEDE3;--paper:#F3F6F4;--line:#CBD6CF;--shadow:0 6px 24px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.3)}}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   [hidden]{display:none!important}
   .wrap{display:flex;flex-direction:column;align-items:flex-end;gap:8px;font:13px/1.5 "Hiragino Sans","Yu Gothic UI",Meiryo,-apple-system,sans-serif;color:var(--ink)}
-  .glass{background:var(--paper);-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);border:1px solid var(--line);box-shadow:var(--shadow)}
-  /* バッジ2行: 上段「軽い質問の 23 倍」下段「今日 約7.3 Wh・2回」 */
-  .badge{pointer-events:auto;appearance:none;-webkit-appearance:none;display:flex;align-items:center;gap:8px;background:var(--sun);color:var(--sun-ink);border:1.5px solid var(--sun-edge);border-radius:999px;min-height:44px;padding:5px 14px 5px 10px;box-shadow:0 2px 10px rgba(120,90,0,.18);font:inherit;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1),box-shadow 180ms ease-out}
-  .badge:active{transform:scale(.97) translateY(1px);transition-duration:90ms;transition-timing-function:ease-out}
-  .badge.pop{animation:gm-pop 550ms cubic-bezier(.22,1,.36,1)}
-  @keyframes gm-pop{0%{background:#FFFFFF;color:#17301F;transform:scale(1.24);box-shadow:0 0 22px rgba(255,255,255,.95),0 0 34px rgba(124,203,147,.55)}55%{transform:scale(.92)}100%{transform:scale(1)}}
-  .badge:focus-visible,.close:focus-visible,.btn:focus-visible,.guide:focus-visible,.guide-x:focus-visible,summary:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
-  .logo{width:18px;height:18px;flex-shrink:0;fill:none;stroke:var(--sun-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-  .logo.leaf{stroke:var(--leaf)}
-  .badge.gen .logo{animation:gm-blink 1600ms ease-in-out infinite}
-  @keyframes gm-blink{0%,100%{opacity:1}50%{opacity:.55}}
-  .b-text{display:flex;flex-direction:column;align-items:flex-start;line-height:1.25}
+  .glass{background:var(--paper);border:1px solid var(--line);box-shadow:var(--shadow)}
+  /* バッジ2行: 上段「軽い質問の約23倍」下段「今日 約7.3 Wh・2回」。バッジだけ緑で塗る */
+  .badge-wrap{position:relative;display:flex;justify-content:flex-end}
+  .badge{position:relative;overflow:hidden;pointer-events:auto;appearance:none;-webkit-appearance:none;display:flex;align-items:center;gap:8px;background:var(--accent);color:var(--accent-ink);border:1.5px solid var(--accent-edge);border-radius:999px;min-height:44px;padding:5px 14px 5px 10px;box-shadow:0 2px 10px rgba(31,110,70,.25);font:inherit;cursor:pointer;touch-action:manipulation;transition:transform 120ms ease-out}
+  .badge:active{transform:scale(.97) translateY(1px)}
+  .badge.pop{animation:gm-pop 280ms cubic-bezier(.2,.8,.2,1)}
+  @keyframes gm-pop{0%{transform:scale(1);box-shadow:0 0 0 0 rgba(47,125,79,0)}50%{transform:scale(1.04);box-shadow:0 0 0 4px rgba(47,125,79,.18)}100%{transform:scale(1);box-shadow:0 0 0 0 rgba(47,125,79,0)}}
+  .close:focus-visible,.btn:focus-visible,.guide:focus-visible,.guide-x:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .badge:focus-visible{outline:2px solid #FFFFFF;outline-offset:0;box-shadow:0 0 0 4px var(--accent)}
+  .logo{width:18px;height:18px;flex-shrink:0;fill:none;stroke:var(--accent-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .p-title .logo{stroke:var(--leaf)}
+  /* 生成中はバッジ下辺の進み具合バー1本だけ（§3.1） */
+  .gen-bar{position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:999px;overflow:hidden;opacity:0;transition:opacity 300ms ease-out;pointer-events:none}
+  .badge.gen .gen-bar{opacity:1}
+  .gen-bar-fill{display:block;height:100%;width:100%;background:var(--accent-sub);border-radius:inherit;transform:scaleX(0);transform-origin:left center}
+  .badge.gen-indet .gen-bar-fill{width:30%;animation:gm-gen-band 2.4s linear infinite}
+  .badge.gen-indet.gen-slow .gen-bar-fill{animation-duration:3.6s}
+  @keyframes gm-gen-band{from{transform:translateX(-100%)}to{transform:translateX(333%)}}
+  .badge.gen-det .gen-bar-fill{transition:transform 250ms linear}
+  .badge.gen-det.gen-finish .gen-bar-fill{transition:transform 200ms linear}
+  .b-text{display:flex;flex-direction:column;align-items:flex-start;line-height:1.25;min-width:9.5em}
   .b-mult{font-size:12px;white-space:nowrap}
   .b-mult .num{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
-  .b-sub{font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap;transition:opacity 160ms ease-out}
+  .b-sub{font-size:11px;color:var(--accent-sub);font-variant-numeric:tabular-nums;white-space:nowrap}
   .b-sub .gen-num{display:inline-block;min-width:4.5ch;text-align:right;font-variant-numeric:tabular-nums}
-  .chev{font-size:10px;line-height:1;color:var(--sub)}
-  /* 増分チップ: 押せない（pointer-events:none） */
-  .chip{pointer-events:none;background:var(--leaf-soft);color:var(--leaf);border:1px solid rgba(47,125,79,.35);border-radius:999px;padding:4px 12px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;opacity:0;box-shadow:0 4px 14px rgba(47,125,79,.22)}
-  .chip.show{animation:gm-float-up 2400ms cubic-bezier(.22,1,.36,1) forwards}
-  @keyframes gm-float-up{0%{opacity:0;transform:translateY(6px) scale(.9)}12%{opacity:1;transform:translateY(-10px) scale(1.12)}30%{opacity:1;transform:translateY(-22px) scale(1)}75%{opacity:1;transform:translateY(-34px) scale(1)}100%{opacity:0;transform:translateY(-48px) scale(1)}}
+  .gen-dots{display:inline-block;clip-path:inset(0 100% 0 0);animation:gm-dots 1.2s steps(4) infinite}
+  @keyframes gm-dots{to{clip-path:inset(0 0 0 0)}}
+  .chev{font-size:10px;line-height:1;color:var(--accent-sub)}
+  /* 増分チップ: バッジ直下に絶対配置し、レイアウトをずらさない */
+  .chip{position:absolute;top:calc(100% + 6px);right:0;z-index:2;pointer-events:none;background:var(--leaf-soft);color:var(--leaf);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;opacity:0;white-space:nowrap}
+  .chip.show{animation:gm-chip 2000ms forwards}
+  @keyframes gm-chip{0%{opacity:0;transform:translateY(4px);animation-timing-function:ease-out}9%{opacity:1;transform:translateY(0)}89%{opacity:1;transform:translateY(0);animation-timing-function:ease-in}100%{opacity:0;transform:translateY(-4px)}}
   .chip.partial{color:var(--sub)}
   .live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-  .guide-row{pointer-events:auto;display:flex;align-items:center;gap:2px}
-  .guide{appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:32px;padding:5px 12px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
-  .guide:active{transform:scale(.97) translateY(1px);transition-duration:90ms}
-  .guide-x{appearance:none;-webkit-appearance:none;background:none;border:none;color:var(--sub);width:28px;height:28px;font-size:14px;cursor:pointer;padding:0;touch-action:manipulation}
+  .guide-row{pointer-events:auto;display:flex;align-items:center;gap:8px}
+  .guide{appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:40px;padding:5px 12px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 120ms ease-out}
+  .guide:active{transform:scale(.97) translateY(1px)}
+  .guide-x{position:relative;appearance:none;-webkit-appearance:none;background:none;border:none;color:var(--sub);width:28px;height:28px;font-size:14px;cursor:pointer;padding:0;touch-action:manipulation}
+  .guide-x::before{content:"";position:absolute;inset:-8px}
   .panel{pointer-events:auto;width:320px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 148px);overflow-y:auto;border-radius:20px;transform-origin:top right}
   .panel.opening{animation:gm-in 280ms cubic-bezier(.22,1,.36,1)}
   .panel.closing{animation:gm-out 200ms ease-in forwards}
@@ -49,9 +61,10 @@
   @keyframes gm-out{to{opacity:0;transform:scale(.97) translateY(-4px)}}
   .p-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 0}
   .p-title{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--sub);margin:0}
-  .p-title .logo{width:18px;height:18px;stroke:var(--leaf)}
-  .close{appearance:none;-webkit-appearance:none;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--sub);font:400 15px/1 sans-serif;cursor:pointer;display:grid;place-items:center;padding:0;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
-  .close:active{transform:scale(.94);transition-duration:90ms}
+  .p-title .logo{width:18px;height:18px}
+  .close{position:relative;appearance:none;-webkit-appearance:none;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--sub);font:400 15px/1 sans-serif;cursor:pointer;display:grid;place-items:center;padding:0;touch-action:manipulation;transition:transform 120ms ease-out}
+  .close::before{content:"";position:absolute;inset:-8px}
+  .close:active{transform:scale(.94)}
   .p-body{padding:8px 16px 16px;display:grid;gap:14px}
   .sec{display:grid;gap:6px}
   .sec + .sec{border-top:1px solid var(--line);padding-top:12px}
@@ -63,14 +76,13 @@
   .muted{color:var(--sub);font-size:12px;line-height:1.5}
   .warn{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:11.5px;line-height:1.5;color:var(--sub)}
   .heavy{background:var(--card);border-radius:12px;padding:7px 10px;font-size:12px;font-weight:700;display:flex;justify-content:space-between;align-items:center;font-variant-numeric:tabular-nums}
-  /* 対数ゲージ（×1左端・×10中央・×100右端）と推定幅バー */
-  .gauge{position:relative;height:6px;border-radius:3px;background:var(--gauge);margin-top:6px;box-shadow:inset 0 0 0 1px rgba(34,32,26,.18)}
-  .gauge::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(110deg,transparent 25%,rgba(255,255,255,.55) 50%,transparent 75%);background-size:200% 100%;animation:gm-sheen 2.4s linear infinite}
-  @keyframes gm-sheen{from{background-position:120% 0}to{background-position:-80% 0}}
+  /* 対数ゲージ（×1左端・×10中央・×100右端）: トラック＋左端から点までの塗り */
+  .gauge{position:relative;height:6px;border-radius:3px;background:var(--track);margin-top:6px;box-shadow:inset 0 0 0 1px #B9C9BE}
+  .gauge-fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:inherit;background:linear-gradient(90deg,#2F7D4F 0%,#6FB287 55%,#CDEBD6 82%,#FFFFFF 100%);box-shadow:inset 0 0 0 1px rgba(31,92,56,.35);transition:width 400ms cubic-bezier(.22,1,.36,1)}
   .gauge-dot{position:absolute;z-index:2;top:50%;width:12px;height:12px;border-radius:50%;background:#1F5C38;border:2px solid #FFFFFF;box-shadow:0 0 0 1.5px var(--ink),0 1px 4px rgba(0,0,0,.3);transform:translate(-50%,-50%);transition:left 400ms cubic-bezier(.22,1,.36,1)}
   .gauge-scale{display:flex;justify-content:space-between;font-size:10px;color:var(--sub)}
-  .widthbar{position:relative;height:6px;border-radius:3px;background:var(--card)}
-  .widthbar .seg{position:absolute;top:0;height:100%;border-radius:3px;background:var(--gauge);opacity:.75}
+  .widthbar{position:relative;height:6px;border-radius:3px;background:var(--track)}
+  .widthbar .seg{position:absolute;top:0;height:100%;border-radius:3px;background:var(--fill);opacity:.55}
   .widthbar .dot2{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;background:#1F5C38;border:2px solid #FFFFFF;box-shadow:0 0 0 1.5px var(--ink),0 1px 4px rgba(0,0,0,.3);transform:translate(-50%,-50%)}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .card{background:var(--card);border-radius:14px;padding:10px 12px;animation:gm-card 160ms ease-out both}
@@ -88,47 +100,51 @@
   .week-bars{display:flex;align-items:flex-end;gap:6px;height:44px;padding-top:4px}
   .wb{flex:1;display:grid;gap:3px;justify-items:center}
   .wb i{display:block;width:100%;max-width:22px;border-radius:4px 4px 2px 2px;background:var(--card);min-height:3px}
-  .wb i.max{background:var(--amber)}
+  .wb i.max{background:var(--fill)}
   .wb span{font-size:9.5px;color:var(--sub)}
   .kv{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
   .kv strong{font-size:14px;font-variant-numeric:tabular-nums}
   .tier-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .tier{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;background:var(--card);color:var(--sub)}
   .tier[data-t="S"],.tier[data-t="A"]{color:var(--ink)}
-  .tier[data-t="S"]{box-shadow:inset 0 0 0 1px var(--amber)}
-  .bar{height:6px;background:var(--card);border-radius:3px;overflow:hidden}
-  .bar i{display:block;height:100%;background:var(--amber);border-radius:3px;width:0;transition:width 400ms cubic-bezier(.22,1,.36,1)}
+  .tier[data-t="S"]{box-shadow:inset 0 0 0 1px var(--fill)}
+  .bar{height:6px;background:var(--track);border-radius:3px;overflow:hidden}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,#2F7D4F 0%,#6FB287 55%,#CDEBD6 82%,#FFFFFF 100%);box-shadow:inset 0 0 0 1px rgba(31,92,56,.35);border-radius:3px;width:0;transition:width 400ms cubic-bezier(.22,1,.36,1)}
   details{border-top:1px solid var(--line);padding-top:4px}
   summary{font-size:12.5px;font-weight:700;cursor:pointer;padding:6px 0}
   .details-body{display:grid;gap:6px;padding:4px 0 2px}
   .join-box,.consent-box{background:var(--card);border-radius:14px;padding:12px;font-size:12px;line-height:1.6;display:grid;gap:8px}
   .consent-actions{display:flex;gap:8px;flex-wrap:wrap}
-  .btn{appearance:none;-webkit-appearance:none;min-height:36px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
-  .btn:active{transform:scale(.98);transition-duration:100ms;transition-timing-function:ease-out}
-  .btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-  .opt-link{appearance:none;-webkit-appearance:none;background:none;border:none;padding:4px 0;color:var(--sub);font:inherit;font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
+  .btn{appearance:none;-webkit-appearance:none;min-height:40px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 120ms ease-out}
+  .btn:active{transform:scale(.98)}
+  .btn.pri{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  .opt-link{appearance:none;-webkit-appearance:none;background:none;border:none;padding:10px 0;color:var(--sub);font:inherit;font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
   .note{border-top:1px solid var(--line);padding-top:10px;font-size:11px;line-height:1.55;color:var(--sub);margin:0}
   @media(prefers-reduced-motion:reduce){
-    .badge,.guide,.close,.btn,.bar i,.gauge-dot,.b-sub{transition:none}
-    .badge.gen .logo{animation:none}
-    .badge.pop{animation:gm-fade 120ms ease-out}
+    .badge,.guide,.close,.btn,.bar i,.gauge-dot,.gauge-fill,.gen-bar,.badge.gen-det .gen-bar-fill{transition:none}
+    .badge.gen-indet .gen-bar{opacity:0}
+    .badge.gen-indet .gen-bar-fill,.gen-dots{animation:none}
+    .gen-dots{display:none}
+    .badge.pop{animation:none}
     .chip{transition:opacity 120ms ease-out;transform:none}
     .chip.show{animation:none;opacity:1;transform:none}
-    .gauge::after{animation:none}
     .panel.opening,.panel.closing,.card{animation:gm-fade 120ms ease-out}
     @keyframes gm-fade{from{opacity:0}to{opacity:1}}
   }
 </style>
 <div class="wrap">
-  <button type="button" class="badge" aria-expanded="false" aria-controls="gm-panel" aria-label="電力メーター" aria-busy="false">
-    ${LOGO}
-    <span class="b-text"><span class="b-mult">—</span><span class="b-sub"></span></span>
-    <span class="chev" aria-hidden="true">▾</span>
-  </button>
-  <div class="chip" aria-hidden="true" hidden></div>
+  <div class="badge-wrap">
+    <button type="button" class="badge" aria-expanded="false" aria-controls="gm-panel" aria-busy="false">
+      ${LOGO}
+      <span class="b-text"><span class="b-mult">—</span><span class="b-sub"></span></span>
+      <span class="chev" aria-hidden="true">▾</span>
+      <span class="gen-bar" aria-hidden="true"><span class="gen-bar-fill"></span></span>
+    </button>
+    <div class="chip" aria-hidden="true" hidden></div>
+  </div>
   <span class="live" aria-live="polite"></span>
   <div class="guide-row" hidden>
-    <button type="button" class="guide glass" data-f="guideBtn">軽いモードに戻す ›</button>
+    <button type="button" class="guide glass" data-f="guideBtn">モデルを切り替える ›</button>
     <button type="button" class="guide-x" data-f="guideX" aria-label="この提案を閉じる">×</button>
   </div>
   <section id="gm-panel" class="panel glass" aria-label="Gemini電力メーター詳細" hidden>
@@ -147,7 +163,7 @@
       </div>
       <div class="sec">
         <p class="sec-h">今日</p>
-        <div class="today-line"><span class="muted">今日の推定</span><span class="today-wh" data-f="tWh">0 Wh</span><span class="muted" data-f="tCnt"></span></div>
+        <div class="today-line"><span class="today-wh" data-f="tWh">0 Wh</span><span class="muted" data-f="tCnt"></span></div>
         <div class="widthbar" data-f="widthBar" hidden><span class="seg" data-f="widthSeg"></span><span class="dot2" data-f="widthDot"></span></div>
         <span class="muted" data-f="tRange" hidden></span>
         <div class="heavy" data-f="tHeavy" hidden><span>画像・動画（別枠）</span><span data-f="tHeavyVal"></span></div>
@@ -156,7 +172,7 @@
         <p class="sec-h">今のモード</p>
         <p class="hero-head" data-f="heroHead">—</p>
         <span class="muted">軽い質問 = Flash・思考なし・短い質問1回 ≒ 0.24 Wh</span>
-        <div class="gauge" aria-hidden="true"><span class="gauge-dot" data-f="gaugeDot"></span></div>
+        <div class="gauge" aria-hidden="true"><span class="gauge-fill" data-f="gaugeFill"></span><span class="gauge-dot" data-f="gaugeDot"></span></div>
         <div class="gauge-scale" aria-hidden="true"><span>軽い</span><span>×10</span><span>×100</span></div>
         <div class="warn" data-f="modelWarn" hidden></div>
         <span class="muted" data-f="guideNote" hidden></span>
@@ -207,13 +223,13 @@
         </div>
       </details>
       <button type="button" class="opt-link" data-f="optInLink" hidden>くわしい推定を使う</button>
-      <p class="note" data-f="note">PC Web版のみの推定値です。質問の中身は読み取りません。</p>
+      <p class="note" data-f="note">※推定値です。Web版だけを数えます。文字数だけを数え、本文は保存も送信もしません。</p>
     </div>
   </section>
 </div>`;
 
   const badge = root.querySelector('.badge');
-  const logo = root.querySelector('.logo');
+  const genBarFill = root.querySelector('.gen-bar-fill');
   const bMult = root.querySelector('.b-mult');
   const bSub = root.querySelector('.b-sub');
   const chip = root.querySelector('.chip');
@@ -229,15 +245,16 @@
   let o = {}, open = false, stale = false, showConsent = false;
   let lastMode = { model: 'unk', think: 'unk', label: '', via: 'default' };
   let shownWh = 0, shownCnt = 0;
+  let multAnim = null; // モード変化時の倍率カウントアップ（§5-1）
 
   const BASE_MWH = 241; // 軽い質問の e1 代表値（0.24Wh 基準）
   // 倍率の言葉表示（design-uiux-v2 §1）。unknownAvg=true は「今日の平均」として出す
   const multWords = (m, unknownAvg) => {
     if (!(m > 0)) return unknownAvg ? '今日の平均 —' : '—';
-    if (unknownAvg) return '今日の平均 ' + (m < 10 ? m.toFixed(1) : String(Math.round(m))) + '倍';
+    if (unknownAvg) return '今日の平均 約' + (m < 10 ? m.toFixed(1) : String(Math.round(m))) + '倍';
     if (m < 1.5) return '軽い質問なみ';
-    if (m < 10) return '軽い質問の' + m.toFixed(1) + '倍';
-    return '軽い質問の' + Math.round(m) + '倍';
+    if (m < 10) return '軽い質問の約' + m.toFixed(1) + '倍';
+    return '軽い質問の約' + Math.round(m) + '倍';
   };
   // 表示名優先。Deep Think はツール選択（via='tool'）のときだけ出す
   const modeLabel = mt => {
@@ -309,14 +326,14 @@
     }
   };
 
-  badge.addEventListener('click', () => { if (!stale) setOpen(!open); });
+  badge.addEventListener('click', () => { if (stale) { if (typeof location !== 'undefined') location.reload(); } else setOpen(!open); });
   closeBtn.addEventListener('click', () => { setOpen(false); badge.focus(); });
 
   /* 導線ピル: 重いモード（×5以上）の瞬間にだけ軽いモードへの戻り口を見せる。
      1セッション最大3回、閉じたら再表示なし。入力・生成中は出さない。 */
   const GUIDE_MULT = 5, GUIDE_MAX = 3;
   let guideShown = 0, guideDismissed = false, guideActive = false, guideNote = '';
-  const gen = { eids: new Set(), timer: 0, startT: 0, lo: 0, hi: 0, cur: 0, mode: null, center: 0, pendingEnd: false, pendingTimer: 0 };
+  const gen = { eids: new Map(), timer: 0, startT: 0, lo: 0, hi: 0, shown: 0, center: 0, hasOutput: false, pendingEnd: false, pendingTimer: 0, barTimer: 0, consumed: new Set() };
   const updateGuide = mult => {
     const heavy = mult >= GUIDE_MULT && gen.eids.size === 0;
     if (heavy && !guideActive && !guideDismissed && guideShown < GUIDE_MAX) guideShown++;
@@ -335,7 +352,7 @@
     }
     if (target) { target.click(); guideDismissed = true; guideRow.hidden = true; }
     else {
-      guideNote = '画面上部のモデル名をタップすると、軽いモードに切り替えられます。';
+      guideNote = '画面上部のモデル名をタップすると、モデルを切り替えられます。';
       setOpen(true);
       draw();
     }
@@ -382,11 +399,50 @@
     return { mult: GE.estimate({ model: lastMode.model, think: lastMode.think }).w / BASE_MWH, known: true };
   };
   const gaugePct = m => Math.max(0, Math.min(100, (m > 0 ? Math.log10(m) / 2 : 0) * 100));
+  const setGauge = m => {
+    const pct = gaugePct(m);
+    f('gaugeDot').style.left = pct + '%';
+    f('gaugeFill').style.width = pct + '%';
+  };
 
   let subLocked = false; // 生成中・カウントアップ中は draw() で下段を上書きしない
+  const cubicBezier = (x1, y1, x2, y2) => p => {
+    let t = p;
+    for (let i = 0; i < 5; i++) {
+      const x = 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t;
+      const dx = 3 * (1 - t) * (1 - t) * x1 + 6 * (1 - t) * t * (x2 - x1) + 3 * t * t * (1 - x2);
+      if (Math.abs(dx) < 1e-6) break;
+      t = Math.min(1, Math.max(0, t - (x - p) / dx));
+    }
+    return 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t;
+  };
+  const easeOutExpo = cubicBezier(.16, 1, .3, 1);
+  // モード変化検知時だけ上段の倍率を400msで数え上げる（reduced-motionは即時）
+  const animateMult = (from, to) => {
+    if (reduced() || typeof requestAnimationFrame !== 'function' || !(from > 0) || !(to > 0) || from === to) {
+      multAnim = null;
+      renderRich(bMult, multWords(to, false));
+      return;
+    }
+    multAnim = { to, raf: 0 };
+    const t0 = performance.now(), dur = 400;
+    const step = t => {
+      if (!multAnim || multAnim.to !== to) return;
+      const p = Math.min(1, (t - t0) / dur);
+      renderRich(bMult, multWords(from + (to - from) * easeOutExpo(p), false));
+      if (p < 1) multAnim.raf = requestAnimationFrame(step);
+      else { multAnim = null; renderRich(bMult, multWords(to, false)); }
+    };
+    multAnim.raf = requestAnimationFrame(step);
+  };
   const renderBadge = (mult, unknownAvg, tWh, cnt, unconsented) => {
-    renderRich(bMult, unconsented ? 'タップして計測を開始' : multWords(mult, unknownAvg));
-    if (mult > 0 && mult < 3) logo.classList.add('leaf'); else logo.classList.remove('leaf');
+    if (multAnim && !unconsented && !unknownAvg && mult === multAnim.to) {
+      // カウントアップ中は上段を上書きしない
+    } else {
+      if (multAnim && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(multAnim.raf);
+      multAnim = null;
+      renderRich(bMult, unconsented ? 'タップして計測を開始' : multWords(mult, unknownAvg));
+    }
     if (!subLocked) {
       bSub.setAttribute('aria-hidden', 'false');
       bSub.textContent = `今日 約${tWh > 0 ? (typeof GE !== 'undefined' ? GE.sig2(tWh * 1000) : tWh.toFixed(2)) : '0'} Wh・${cnt}回`;
@@ -482,13 +538,13 @@
     updateGuide(cur.known ? cur.mult : 0);
     if (cur.known) {
       const head = heroMult < 1.5
-        ? `${modeLabel(lastMode)} は 軽い質問なみ`
-        : `${modeLabel(lastMode)} は 軽い質問の約${heroMult < 10 ? heroMult.toFixed(1) : Math.round(heroMult)}倍`;
+        ? `${modeLabel(lastMode)}：軽い質問なみ`
+        : `${modeLabel(lastMode)}：軽い質問の約${heroMult < 10 ? heroMult.toFixed(1) : Math.round(heroMult)}倍`;
       renderRich(f('heroHead'), head);
     } else {
-      renderRich(f('heroHead'), avgMult > 0 ? `今日の平均は ${multWords(avgMult)}` : '今のモードは不明です');
+      renderRich(f('heroHead'), avgMult > 0 ? `今日の平均：${multWords(avgMult)}` : '今のモードは不明です');
     }
-    f('gaugeDot').style.left = gaugePct(heroMult) + '%';
+    setGauge(heroMult);
     f('guideNote').hidden = !guideNote;
     f('guideNote').textContent = guideNote;
 
@@ -593,8 +649,8 @@
 
     renderBadge(1, false, tWh, n, unconsented);
     updateGuide(0);
-    renderRich(f('heroHead'), '1回は 軽い質問なみ');
-    f('gaugeDot').style.left = gaugePct(1) + '%';
+    renderRich(f('heroHead'), '1回：軽い質問なみ');
+    setGauge(1);
     f('guideNote').hidden = true;
 
     const showConsentPrompt = !consented && (!o.cvPrompted || showConsent);
@@ -645,7 +701,7 @@
       f('joinSec').hidden = !!o.me;
     }
 
-    f('note').textContent = 'PC Web版のみの推定値です。質問の中身は読み取りません。';
+    f('note').textContent = '※推定値です。Web版だけを数えます。文字数だけを数え、本文は保存も送信もしません。';
   };
 
   const draw = () => {
@@ -660,103 +716,174 @@
     }
   };
 
-  /* 生成中アニメーション（§4＋スウォーム案）:
-     完全ランダムではなく、[lo,hi] の中を単調増加でカウントアップし、
-     下位桁だけ小さくジッターさせる（減る動きは禁止）。「~」で推定途中と示す。 */
+  /* 生成中表示（レビュー§3）:
+     表示値は出力文字数からの推定だけ（乱数・経過時間項なし）。
+     shown は center へ 0.35 ずつ追従し、減らさない。
+     center/lo が3倍未満のうちは数字を出さず「計算中/考え中 N秒」。
+     複数生成は lo/hi/center の合計。更新4Hz、60秒超1Hz、hidden中は停止。 */
+  const renderSubNum = (prefix, num, suffix) => {
+    if (typeof bSub.replaceChildren !== 'function' || typeof bSub.append !== 'function') {
+      bSub.textContent = prefix + num + suffix;
+      return;
+    }
+    const span = document.createElement('span');
+    span.className = 'gen-num';
+    span.textContent = num;
+    bSub.replaceChildren(document.createTextNode(prefix), span, document.createTextNode(suffix));
+  };
+  const renderSubDots = () => {
+    if (typeof bSub.replaceChildren !== 'function' || typeof bSub.append !== 'function') {
+      bSub.textContent = '計算中...';
+      return;
+    }
+    const span = document.createElement('span');
+    span.className = 'gen-dots';
+    span.textContent = '...';
+    bSub.replaceChildren(document.createTextNode('計算中'), span);
+  };
+  const barX = v => (gen.lo > 0 && gen.hi > gen.lo)
+    ? Math.max(0, Math.min(1, Math.log(Math.max(v, gen.lo) / gen.lo) / Math.log(gen.hi / gen.lo)))
+    : 1;
+  const clearBarClasses = () => badge.classList.remove('gen-indet', 'gen-det', 'gen-slow', 'gen-finish');
+  const resetGenRange = () => { gen.lo = 0; gen.hi = 0; gen.center = 0; gen.shown = 0; gen.hasOutput = false; };
+  // mode: indet（不確定の帯）/ det（確定位置）/ finish（確定位置へ200ms→300msで消す）/ fade（位置そのまま消す）/ off
+  const setGenBar = (mode, x) => {
+    if (mode === 'indet') {
+      badge.classList.add('gen');
+      badge.classList.add('gen-indet');
+      badge.classList.remove('gen-det');
+      badge.classList.remove('gen-finish');
+      if (x) badge.classList.add('gen-slow'); else badge.classList.remove('gen-slow');
+      genBarFill.style.transform = '';
+    } else if (mode === 'det' || mode === 'finish') {
+      badge.classList.add('gen');
+      badge.classList.add('gen-det');
+      badge.classList.remove('gen-indet');
+      badge.classList.remove('gen-slow');
+      if (mode === 'finish') badge.classList.add('gen-finish'); else badge.classList.remove('gen-finish');
+      genBarFill.style.transform = `scaleX(${x})`;
+      if (mode === 'finish') {
+        clearTimeout(gen.barTimer);
+        gen.barTimer = setTimeout(() => {
+          badge.classList.remove('gen');
+          gen.barTimer = setTimeout(() => { clearBarClasses(); genBarFill.style.transform = ''; resetGenRange(); }, 300);
+        }, 200);
+      }
+    } else if (mode === 'fade') {
+      badge.classList.remove('gen');
+      clearTimeout(gen.barTimer);
+      gen.barTimer = setTimeout(() => { clearBarClasses(); genBarFill.style.transform = ''; resetGenRange(); }, 300);
+    } else {
+      clearTimeout(gen.barTimer);
+      badge.classList.remove('gen');
+      clearBarClasses();
+      genBarFill.style.transform = '';
+    }
+  };
+  const recomputeGen = () => {
+    gen.lo = 0; gen.hi = 0; gen.center = 0; gen.hasOutput = false;
+    for (const e of gen.eids.values()) {
+      gen.lo += e.lo;
+      gen.hi += e.hi;
+      gen.center += e.center;
+      if (e.hasOutput) gen.hasOutput = true;
+    }
+  };
   const renderGenSub = () => {
     subLocked = true;
     bSub.setAttribute('aria-hidden', 'true');
-    if (reduced()) { bSub.textContent = 'この質問 計測中…'; return; }
-    bSub.textContent = `この質問 ~${GE.sig2(gen.cur)} Wh`;
+    const elapsed = Date.now() - gen.startT;
+    const sec = Math.floor(elapsed / 1000);
+    if (gen.hasOutput && gen.lo > 0 && gen.center / gen.lo >= 3) {
+      renderSubNum('この質問 約', GE.sig2(gen.shown), ' Wh');
+      setGenBar('det', barX(gen.shown));
+    } else if (reduced()) {
+      bSub.textContent = `計算中（${sec}秒）`;
+      setGenBar('indet', elapsed > 12000);
+    } else if (elapsed > 3000) {
+      bSub.textContent = `考え中 ${sec}秒`;
+      setGenBar('indet', elapsed > 12000);
+    } else {
+      renderSubDots();
+      setGenBar('indet', false);
+    }
+  };
+  const scheduleGenTick = () => {
+    if (gen.timer || stale || gen.eids.size === 0 || document.hidden) return;
+    const elapsed = Date.now() - gen.startT;
+    gen.timer = setTimeout(genTick, reduced() || elapsed > 60000 ? 1000 : 250);
   };
   const genTick = () => {
-    if (stale || gen.eids.size === 0) return;
-    const elapsed = Date.now() - gen.startT;
-    if (!document.hidden) {
-      let cand;
-      if (gen.center > 0) {
-        // 途中推定を中心に ±40% → ±15% へ狭める
-        const spread = Math.max(0.15, 0.4 - elapsed / 20000 * 0.25);
-        cand = gen.center * (1 + (Math.random() * 2 - 1) * spread);
-        cand = Math.min(cand, Math.max(gen.hi, gen.center * 1.15));
-      } else {
-        const frac = 1 - Math.exp(-elapsed / 8000);
-        cand = Math.exp(Math.log(Math.max(gen.lo, 1)) + (Math.log(Math.max(gen.hi, gen.lo + 1)) - Math.log(Math.max(gen.lo, 1))) * frac);
-        cand *= 1 + (Math.random() - 0.5) * 0.04; // 下位桁ジッター ±2%
-        cand = Math.min(cand, gen.hi);
-      }
-      gen.cur = Math.max(gen.cur, cand); // 単調増加（減らさない）
-      renderGenSub();
+    gen.timer = 0;
+    if (stale || gen.eids.size === 0 || document.hidden) return;
+    if (gen.center > 0) {
+      gen.shown = Math.max(gen.shown, gen.shown + (gen.center - gen.shown) * 0.35);
     }
-    gen.timer = setTimeout(genTick, document.hidden ? 200 : elapsed > 20000 ? 200 : 70);
+    renderGenSub();
+    scheduleGenTick();
   };
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        clearTimeout(gen.timer);
+        gen.timer = 0;
+      } else if (gen.eids.size > 0 && !stale) {
+        renderGenSub();
+        scheduleGenTick();
+      }
+    });
+  }
   const onGenStart = (eid, mode) => {
     if (stale || !eid || mode?.backup || typeof GE === 'undefined') return;
     clearTimeout(gen.pendingTimer);
     gen.pendingEnd = false;
+    clearTimeout(gen.barTimer);
     if (gen.eids.size === 0) {
       gen.startT = Date.now();
-      gen.lo = 0; gen.hi = 0; gen.cur = 0; gen.center = 0;
+      resetGenRange();
     }
-    gen.eids.add(eid);
-    gen.mode = mode;
     const est = GE.estimate({ model: mode?.model, think: mode?.think });
-    gen.lo = gen.lo > 0 ? Math.min(gen.lo, est.lo) : est.lo;
-    gen.hi = Math.max(gen.hi, est.hi);
-    gen.cur = Math.max(gen.cur, gen.lo);
+    gen.eids.set(eid, { mode, lo: est.lo, hi: est.hi, center: 0, hasOutput: false });
+    recomputeGen();
     badge.setAttribute('aria-busy', 'true');
-    badge.classList.add('gen');
     guideRow.hidden = true;
     renderGenSub();
-    if (!reduced() && !gen.timer) gen.timer = setTimeout(genTick, 70);
+    scheduleGenTick();
   };
   const onGenTick = (eid, outChars) => {
-    if (!gen.eids.has(eid) || !outChars || typeof GE === 'undefined') return;
-    gen.center = GE.estimate({ model: gen.mode?.model, think: gen.mode?.think, outChars }).w;
+    const e = gen.eids.get(eid);
+    if (!e || !outChars || typeof GE === 'undefined') return;
+    e.center = GE.estimate({ model: e.mode?.model, think: e.mode?.think, outChars }).w;
+    e.hasOutput = true;
+    recomputeGen();
   };
-  const onGenEnd = (eid, info) => {
+  const onGenEnd = eid => {
     if (!gen.eids.has(eid)) return;
     gen.eids.delete(eid);
-    if (gen.eids.size > 0) return;
+    if (gen.eids.size > 0) {
+      recomputeGen();
+      renderGenSub();
+      return;
+    }
     clearTimeout(gen.timer);
     gen.timer = 0;
     badge.setAttribute('aria-busy', 'false');
-    badge.classList.remove('gen');
-    // lastDone（確定値）が storage 経由で来るまで下段を保持し、来なければ戻す
+    // lastDone（確定値）が storage 経由で来るまで下段とバーを保持する。
+    // 来なければ控えめな「途中まで」チップを出し、後着の lastDone は二重に出さない。
     gen.pendingEnd = true;
     gen.pendingTimer = setTimeout(() => {
       gen.pendingEnd = false;
-      subLocked = false;
-      draw();
+      const approx = Math.round(gen.shown > 0 ? gen.shown : gen.center > 0 ? gen.center : gen.lo);
+      gen.consumed.add(eid);
+      if (approx > 0) showPartialFallback(approx);
+      else { setGenBar('fade'); subLocked = false; draw(); }
     }, 1500);
   };
 
-  /* 確定ポップ＋増分チップ（合計2400ms）＋今日合計カウントアップ400ms */
-  const chipState = { sum: 0, count: 0, partial: false, visible: false, t1: 0, t2: 0 };
-  const countUpSub = (fromWh, toWh, cnt) => {
-    subLocked = true;
-    bSub.setAttribute('aria-hidden', 'false');
-    const render = v => { bSub.textContent = `今日 約${GE.sig2(v * 1000)} Wh・${cnt}回`; };
-    if (reduced() || typeof requestAnimationFrame !== 'function') {
-      render(toWh);
-      shownWh = toWh; shownCnt = cnt;
-      subLocked = gen.eids.size > 0;
-      return;
-    }
-    const t0 = performance.now(), dur = 400;
-    const step = t => {
-      const p = Math.min(1, (t - t0) / dur);
-      const e = 1 - Math.pow(1 - p, 4); // cubic-bezier(.16,1,.3,1) 近似
-      render(fromWh + (toWh - fromWh) * e);
-      if (p < 1) requestAnimationFrame(step);
-      else { shownWh = toWh; shownCnt = cnt; subLocked = gen.eids.size > 0; if (!subLocked) draw(); }
-    };
-    requestAnimationFrame(step);
-  };
-  const showDone = (wMwh, partial, prevWh, todayWh, cnt) => {
-    if (stale || !(wMwh > 0)) return;
-    clearTimeout(gen.pendingTimer);
-    gen.pendingEnd = false;
+  /* 確定ポップ＋増分チップ（約2000ms）＋今日合計カウントアップ400ms。
+     下段は「この質問 2.5 Wh」を600ms見せてから合計へ（チップ静止+300msも満たす）。 */
+  const chipState = { sum: 0, count: 0, partial: false, visible: false, t2: 0, countTimer: 0 };
+  const showChip = (wMwh, partial) => {
     if (chipState.visible) {
       chipState.sum += wMwh;
       chipState.count++;
@@ -774,32 +901,79 @@
     if (chipState.partial) chip.classList.add('partial'); else chip.classList.remove('partial');
     chip.hidden = false;
     chip.classList.remove('show');
-    void chip.offsetWidth; // 合算時も浮き上がりアニメーションを再始動
+    void chip.offsetWidth; // 合算時も入場アニメーションを再始動
     chip.classList.add('show');
-    if (!partial && !reduced()) {
-      badge.classList.remove('pop');
-      void badge.offsetWidth;
-      badge.classList.add('pop');
-      setTimeout(() => badge.classList.remove('pop'), 570);
-    }
-    live.textContent = `この質問 約${GE.sig2(wMwh)} Wh。今日 約${GE.sig2(todayWh * 1000)} Wh`;
-    clearTimeout(chipState.t1);
     clearTimeout(chipState.t2);
-    if (reduced()) {
-      chipState.t2 = setTimeout(() => {
-        chip.classList.remove('show');
-        chip.hidden = true;
-        chipState.visible = false;
-      }, 2200);
-    } else {
-      // gm-float-up が2400msでフェードアウトまで担う
-      chipState.t2 = setTimeout(() => {
-        chip.classList.remove('show');
-        chip.hidden = true;
-        chipState.visible = false;
-      }, 2400);
+    chipState.t2 = setTimeout(() => {
+      chip.classList.remove('show');
+      chip.hidden = true;
+      chipState.visible = false;
+    }, 2000);
+  };
+  const countUpSub = (fromWh, toWh, cnt) => {
+    subLocked = true;
+    bSub.setAttribute('aria-hidden', 'false');
+    const render = v => { bSub.textContent = `今日 約${GE.sig2(v * 1000)} Wh・${cnt}回`; };
+    if (reduced() || typeof requestAnimationFrame !== 'function') {
+      render(toWh);
+      shownWh = toWh; shownCnt = cnt;
+      subLocked = gen.eids.size > 0;
+      return;
     }
-    countUpSub(Math.max(0, prevWh), todayWh, cnt);
+    const t0 = performance.now(), dur = 400;
+    const step = t => {
+      const p = Math.min(1, (t - t0) / dur);
+      render(fromWh + (toWh - fromWh) * easeOutExpo(p));
+      if (p < 1) requestAnimationFrame(step);
+      else { shownWh = toWh; shownCnt = cnt; subLocked = gen.eids.size > 0; if (!subLocked) draw(); }
+    };
+    requestAnimationFrame(step);
+  };
+  const showDone = (wMwh, partial, prevWh, todayWh, cnt) => {
+    if (stale || !(wMwh > 0)) return;
+    clearTimeout(gen.pendingTimer);
+    gen.pendingEnd = false;
+    showChip(wMwh, partial);
+    live.textContent = partial
+      ? `途中まで 約${GE.sig2(wMwh)} Wh。今日 約${GE.sig2(todayWh * 1000)} Wh`
+      : `この質問 ${GE.sig2(wMwh)} Wh。今日 約${GE.sig2(todayWh * 1000)} Wh`;
+    if (gen.eids.size > 0) return; // 同時生成中はチップだけ（下段は生成中表示が持つ）
+    subLocked = true;
+    bSub.setAttribute('aria-hidden', 'false');
+    if (partial) {
+      renderSubNum('途中まで 約', GE.sig2(wMwh), ' Wh');
+      setGenBar('fade');
+    } else {
+      renderSubNum('この質問 ', GE.sig2(wMwh), ' Wh');
+      if (gen.lo > 0) setGenBar('finish', barX(wMwh)); else setGenBar('off');
+      if (!reduced()) {
+        badge.classList.remove('pop');
+        void badge.offsetWidth;
+        badge.classList.add('pop');
+        setTimeout(() => badge.classList.remove('pop'), 300);
+      }
+    }
+    clearTimeout(chipState.countTimer);
+    chipState.countTimer = setTimeout(() => {
+      if (gen.eids.size === 0) countUpSub(Math.max(0, prevWh), todayWh, cnt);
+    }, 600);
+  };
+  // lastDone が来なかったときの控えめな打ち切り表示（合計は実データで描き直す）
+  const showPartialFallback = approx => {
+    if (stale || !(approx > 0)) return;
+    showChip(approx, true);
+    live.textContent = `途中まで 約${GE.sig2(approx)} Wh`;
+    if (gen.eids.size > 0) return;
+    subLocked = true;
+    bSub.setAttribute('aria-hidden', 'false');
+    renderSubNum('途中まで 約', GE.sig2(approx), ' Wh');
+    setGenBar('fade');
+    clearTimeout(chipState.countTimer);
+    chipState.countTimer = setTimeout(() => {
+      if (gen.eids.size > 0) return;
+      subLocked = false;
+      draw();
+    }, 600);
   };
 
   const seenDone = new Set();
@@ -808,7 +982,17 @@
     const key = ld.eid + '@' + ld.t;
     if (seenDone.has(key)) return;
     seenDone.add(key);
+    if (gen.consumed.has(ld.eid)) { gen.consumed.delete(ld.eid); return; }
     if (Date.now() - (ld.t || 0) > 60000) return;
+    if (gen.eids.has(ld.eid)) {
+      gen.eids.delete(ld.eid);
+      if (gen.eids.size > 0) recomputeGen();
+      else {
+        clearTimeout(gen.timer);
+        gen.timer = 0;
+        badge.setAttribute('aria-busy', 'false');
+      }
+    }
     const td = GM.e1Enabled(o) && !o.v1Fallback ? GM.todayE1(o) : null;
     const todayWh = td ? td.w / 1000 : shownWh + ld.w / 1000;
     const cnt = td ? td.c : shownCnt;
@@ -820,10 +1004,15 @@
     setOpen(false);
     clearTimeout(gen.timer);
     clearTimeout(gen.pendingTimer);
+    clearTimeout(gen.barTimer);
+    clearTimeout(chipState.t2);
+    clearTimeout(chipState.countTimer);
+    chipState.visible = false;
     gen.eids.clear();
     subLocked = false;
     badge.setAttribute('aria-busy', 'false');
     badge.classList.remove('gen');
+    clearBarClasses();
     renderRich(bMult, '更新されました');
     bSub.textContent = '再読み込みしてください';
     chip.hidden = true;
@@ -836,12 +1025,18 @@
   };
 
   const timer = setInterval(() => { if (alive()) draw(); }, 60000);
-  let lastMultKey = '';
+  let lastMultKey = '', prevMult = 0;
   const modeTimer = setInterval(() => {
     if (!alive() || stale || !(GM.e1Enabled(o) && !o.v1Fallback)) return;
     const cur = currentMult();
     const key = cur.known ? lastMode.model + '/' + lastMode.think + '/' + (lastMode.label || '') + '/' + (lastMode.via || '') : 'unk';
-    if (key !== lastMultKey) { lastMultKey = key; draw(); }
+    if (key !== lastMultKey) {
+      const from = prevMult;
+      lastMultKey = key;
+      draw();
+      if (cur.known && from > 0 && cur.mult > 0 && from !== cur.mult) animateMult(from, cur.mult);
+    }
+    if (cur.known) prevMult = cur.mult;
   }, 800);
   const stop = watchGemini(
     how => {

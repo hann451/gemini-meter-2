@@ -143,6 +143,7 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     const stopFn = () => {};
     stopFn.stopOutputWatchers = () => {};
     let watchOpts = null;
+    const timeouts = [];
     const sandbox = {
       window: {},
       GM, GE, GM_DETECT, homeOf, phoneWords, homeRange,
@@ -164,16 +165,16 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
         runtime: { id: 'test-ext', async sendMessage() { return {}; } }
       },
       setInterval: () => 1, clearInterval: () => {},
-      setTimeout: () => 1, clearTimeout: () => {},
+      setTimeout: (fn, ms) => { timeouts.push({ fn, ms }); return timeouts.length; }, clearTimeout: () => {},
       Date, Math, Number, String, Array, Object, Error, Boolean, Promise, Set, Map
     };
     vm.createContext(sandbox);
     vm.runInContext(contentCode, sandbox, { filename: 'content.js' });
     await new Promise(r => setImmediate(r));
 
-    assert.equal(getNode('.b-mult').textContent, '軽い質問の23倍');
+    assert.equal(getNode('.b-mult').textContent, '軽い質問の約23倍');
     assert.equal(getNode('.b-sub').textContent, '今日 約7.3 Wh・2回');
-    assert.equal(getNode('[data-f="heroHead"]').textContent, 'Neon 高 は 軽い質問の約23倍');
+    assert.equal(getNode('[data-f="heroHead"]').textContent, 'Neon 高：軽い質問の約23倍');
     assert.equal(getNode('[data-f="modelWarn"]').hidden, true);
     assert.equal(getNode('[data-f="hp"]').textContent, 'およそ半分ほど');
     assert.match(getNode('[data-f="hpSub"]').textContent, /幅が大きい推定です/);
@@ -181,16 +182,16 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     assert.match(getNode('[data-f="hpSub"]').textContent, /約3回分/);
     assert.equal(getNode('[data-f="hy"]').textContent, '約0.23円');
     assert.equal(getNode('[data-f="hySub"]').textContent, '（0.03〜1.2円）');
-    assert.match(getNode('[data-f="avgMult"]').textContent, /軽い質問の15倍/);
+    assert.match(getNode('[data-f="avgMult"]').textContent, /軽い質問の約15倍/);
     assert.match(getNode('[data-f="ha"]').textContent, /エアコン/);
 
     const { multWords, modeLabel } = sandbox.window.__gemMeter;
     assert.equal(multWords(1.49), '軽い質問なみ');
-    assert.equal(multWords(1.5), '軽い質問の1.5倍');
-    assert.equal(multWords(3.24), '軽い質問の3.2倍');
-    assert.equal(multWords(22.6), '軽い質問の23倍');
-    assert.equal(multWords(15.14, true), '今日の平均 15倍');
-    assert.equal(multWords(3.24, true), '今日の平均 3.2倍');
+    assert.equal(multWords(1.5), '軽い質問の約1.5倍');
+    assert.equal(multWords(3.24), '軽い質問の約3.2倍');
+    assert.equal(multWords(22.6), '軽い質問の約23倍');
+    assert.equal(multWords(15.14, true), '今日の平均 約15倍');
+    assert.equal(multWords(3.24, true), '今日の平均 約3.2倍');
     assert.equal(modeLabel(GM_DETECT.parseModelAndThink('Neon 高', '')), 'Neon 高');
     assert.equal(modeLabel({ model: 'pro', think: 'high', label: '', via: 'level' }), '思考レベル 高');
     assert.ok(!modeLabel(GM_DETECT.parseModelAndThink('Neon 高', '')).includes('Deep Think'));
@@ -198,10 +199,55 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     assert.equal(typeof watchOpts.onGenStart, 'function');
     assert.equal(typeof watchOpts.onGenTick, 'function');
     assert.equal(typeof watchOpts.onGenEnd, 'function');
-    // 生成開始→終了で例外が出ない
+    // 生成中: 出力前は数字を出さず「計算中」、出力後は推定へ0.35追従（乱数なし）
     watchOpts.onGenStart('e-test', { model: 'pro', think: 'high' });
+    assert.equal(getNode('.b-sub').textContent, '計算中...');
     watchOpts.onGenTick('e-test', { ja: 100, other: 0 });
+    const genTickCb = timeouts.filter(t => t.ms === 250).pop();
+    assert.ok(genTickCb, '生成中更新は250ms（4Hz）');
+    genTickCb.fn();
+    // center=GE.estimate(pro/high/outChars ja100).w、shown=center*0.35
+    const center = GE.estimate({ model: 'pro', think: 'high', outChars: { ja: 100, other: 0 } }).w;
+    assert.equal(getNode('.b-sub').textContent, `この質問 約${GE.sig2(center * 0.35)} Wh`);
+    assert.match(getNode('.gen-bar-fill').style.transform, /^scaleX\(0\.\d+\)$/);
+    // lastDoneが来なければ控えめな「途中まで」チップ
     watchOpts.onGenEnd('e-test', { partial: false });
+    const pendingCb = timeouts.filter(t => t.ms === 1500).pop();
+    assert.ok(pendingCb);
+    pendingCb.fn();
+    assert.equal(getNode('.chip').hidden, false);
+    assert.match(getNode('.chip').textContent, /途中まで/);
+    assert.match(getNode('.b-sub').textContent, /^途中まで 約/);
+  });
+
+  it('レビュー反映: トークン・単一バー・チップ配置・aria（静的確認）', () => {
+    const content = fs.readFileSync(path.resolve(__dirname, '../extension/content.js'), 'utf8');
+    const popupHtml = fs.readFileSync(path.resolve(__dirname, '../extension/popup.html'), 'utf8');
+    const popupJs = fs.readFileSync(path.resolve(__dirname, '../extension/popup.js'), 'utf8');
+    for (const src of [content, popupHtml]) {
+      assert.match(src, /--accent:#1F6E46/);
+      assert.match(src, /--accent:#237A4C/); // ダーク
+      assert.match(src, /--paper:#F3F6F4/); // ダーク
+      assert.match(src, /--line:#D5DFD8/);
+      assert.match(src, /--track:#E3EAE5;--fill:#2F7D4F/);
+      // 大輔指定: ゲージ塗りは左緑→右端（マーカー位置）白のグラデーション
+      assert.match(src, /linear-gradient\(90deg,#2F7D4F 0%,#6FB287 55%,#CDEBD6 82%,#FFFFFF 100%\)/);
+    }
+    assert.doesNotMatch(content, /gm-gen-ring|gm-blink|gm-vein|gm-slot|gm-sheen|gm-float-up/);
+    assert.doesNotMatch(content, /Math\.random/);
+    assert.match(content, /gen\.shown \+ \(gen\.center - gen\.shown\) \* 0\.35/);
+    assert.match(content, /gen\.center \/ gen\.lo >= 3/);
+    assert.match(content, /\.chip\{position:absolute;top:calc\(100% \+ 6px\);right:0/);
+    assert.doesNotMatch(content, /aria-label="電力メーター"/);
+    assert.match(content, /\.b-text\{[^}]*min-width:9\.5em/);
+    assert.match(content, /モデルを切り替える ›/);
+    assert.doesNotMatch(content, /今日の推定|軽いモードに戻す|\.logo\.leaf/);
+    assert.match(content, /location\.reload\(\)/);
+    // 注記は e1/v1・popup で同一文言
+    const note = '※推定値です。Web版だけを数えます。文字数だけを数え、本文は保存も送信もしません。';
+    assert.ok(content.split(note).length >= 4, 'content注記統一');
+    assert.ok(popupJs.split(note).length >= 3, 'popup注記統一');
+    assert.ok(popupHtml.includes(note));
   });
 
   it('background.js: done2でlastDoneを保存する', async () => {

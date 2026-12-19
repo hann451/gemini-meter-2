@@ -322,17 +322,36 @@ check('v2: 手動記録だけの週は modelUnkRate が 0', () => {
   assert.equal(us.GM.weekE1(mixed).modelUnk, 2);
 });
 
-check('v2: 生成中表示は単調増加で [lo,hi] を超えない', () => {
-  let v = 700;
-  for (let t = 0; t <= 60000; t += 70) {
-    const next = us.nextGenValue(v, 700, 20000, t, Math.random(), 0);
-    assert.ok(next >= v, `減らないこと t=${t}`);
-    assert.ok(next <= 20000, 'hi を超えないこと');
+check('v2: 生成中表示は出力推定だけから作り、center/lo<3倍では数字を出さない', () => {
+  // 根拠が薄いうちは null（経過時間・乱数で増やさない）
+  assert.equal(us.nextGenValue(0, 1000, 700), null);
+  assert.equal(us.nextGenValue(0, 2099, 700), null);
+  assert.equal(us.nextGenValue(0, 0, 700), null);
+  // shown は center へ 0.35 ずつ追従し、減らない
+  let v = us.nextGenValue(0, 7000, 700);
+  assert.equal(v, 700 + (7000 - 700) * 0.35);
+  for (let i = 0; i < 50; i++) {
+    const next = us.nextGenValue(v, 7000, 700);
+    assert.ok(next >= v, '減らないこと');
+    assert.ok(next <= 7000, 'center を超えないこと');
     v = next;
   }
-  assert.equal(us.nextGenValue(20000, 700, 20000, 1000, 0.5, 0), 20000);
-  // 途中推定 center が低くても表示は戻らない
-  assert.ok(us.nextGenValue(5000, 700, 20000, 1000, 0, 1000) >= 5000);
+  assert.ok(Math.abs(v - 7000) < 1, 'center に収束すること');
+  // center が下がっても表示は戻らない
+  assert.equal(us.nextGenValue(5000, 3000, 700), 5000);
+  // 進み具合バーは対数位置（lo=0、hi=1、幾何平均=0.5）
+  assert.equal(us.genBarScale(700, 700, 20000), 0);
+  assert.equal(us.genBarScale(20000, 700, 20000), 1);
+  assert.ok(Math.abs(us.genBarScale(Math.sqrt(700 * 20000), 700, 20000) - 0.5) < 1e-9);
+  assert.equal(us.genBarScale(100, 700, 20000), 0);
+});
+
+check('v2: 生成中エフェクトは進み具合バー1本・緑バッジ案Aトークン', () => {
+  assert.doesNotMatch(usSource, /gm-gen-ring|gm-blink|gm-vein|gm-slot|gm-sheen|gm-breathe|計測中…/);
+  assert.match(usSource, /--accent:#1F6E46/);
+  assert.match(usSource, /--accent:#237A4C/);
+  assert.match(usSource, /\.chip\{position:absolute;top:calc\(100% \+ 6px\);right:0/);
+  assert.match(usSource, /\.b-text\{min-width:9\.5em\}/);
 });
 
 check('v2: 生成フックと lastDone の配線がある', () => {

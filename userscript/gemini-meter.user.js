@@ -391,20 +391,18 @@
     return { model: mt ? mt.model : 'unk', think: mt ? mt.think : 'unk', inChars: inChars ?? null, files: files || 0 };
   }
 
-  // 生成中表示の次の値（mWh）。単調増加のみ（減る動き禁止）＋下位桁ジッター。
-  // center は onGenTick の途中推定（任意）。常に [lo, hi] 内・prev 以上を返す。
-  function nextGenValue(prev, lo, hi, elapsedMs, rand, center) {
-    const loV = Math.max(1, lo || 1);
-    const hiV = Math.max(loV, hi || loV);
-    const prevV = Math.max(0, prev || 0);
-    if (prevV >= hiV) return hiV;
-    const frac = 1 - Math.exp(-Math.max(0, elapsedMs || 0) / 14000);
-    let base = Math.exp(Math.log(loV) + (Math.log(hiV) - Math.log(loV)) * Math.min(1, frac) * 0.9);
-    if (center > 0) base = Math.max(base, Math.min(hiV, center));
-    const r = typeof rand === 'number' ? rand : Math.random();
-    let cand = base * (1 + (r - 0.5) * 0.03);
-    if (cand <= prevV) cand = Math.min(hiV, prevV * 1.002 + 0.5);
-    return Math.min(hiV, Math.max(prevV, cand));
+  // 生成中表示の次の値（mWh）。表示値は出力文字数からの推定 center だけから作る
+  // （経過時間・乱数の項は入れない。レビュー§3.2）。center/lo が3倍未満のうちは
+  // 根拠が薄いので数字を出さず null を返す。shown は center へ 0.35 ずつ追従し、減らさない。
+  function nextGenValue(shown, center, lo) {
+    if (!(center > 0) || !(lo > 0) || center / lo < 3) return null;
+    const base = shown > 0 ? shown : lo;
+    return Math.max(base, base + (center - base) * 0.35);
+  }
+  // 進み具合バーの位置（対数スケール）。値=lo で0、値=hi で1。
+  function genBarScale(value, lo, hi) {
+    if (!(value > 0) || !(lo > 0) || !(hi > lo)) return 0;
+    return Math.max(0, Math.min(1, Math.log(value / lo) / Math.log(hi / lo)));
   }
 
   /* ========================================================================
@@ -747,7 +745,7 @@
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     globalThis.__GM_USERSCRIPT__ = {
       GE, GM, HOME, homeOf, phoneWords, homeRange, GM_DETECT,
-      BASE_MWH, multFromMwh, fmtMult, multWords, multNum, modeLabel, buildFeat, nextGenValue,
+      BASE_MWH, multFromMwh, fmtMult, multWords, multNum, modeLabel, buildFeat, nextGenValue, genBarScale,
       makeUuid, addEstToBucket, applyDeltaToBucket, backupEst,
       accReadyToSeal, buildSealedBatch, consentDecided, pickTransport
     };
@@ -1706,60 +1704,74 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `
 <style>
-  /* 陽だまりの計器（設計書§2）。黄色=日光、葉色=効率・省資源、赤は使わない */
+  /* 白と緑の計器（実機フィードバック反映）。白基調・緑バッジ、ダークでも白基調、赤は使わない */
   :host{all:initial;
-    --sun:#FFD43B;--sun-edge:#E0B400;--sun-ink:#1F1A08;
-    --paper:rgba(255,251,234,.92);--ink:#22201A;--sub:#6B6450;
-    --line:rgba(34,32,26,.12);--leaf:#2F7D4F;--leaf-soft:#E3F1E6;
-    --amber:#B7791F;--gauge:linear-gradient(90deg,#2F7D4F 0%,#5FAF7A 38%,#CDEBD6 72%,#FFFFFF 100%);
-    --glass:var(--paper);--card:rgba(34,32,26,.045);
-    --shadow:0 4px 20px rgba(120,90,0,.14),0 1px 3px rgba(34,32,26,.06)}
+    --accent:#1F6E46;--accent-ink:#FFFFFF;--accent-sub:#DCEBE2;--accent-edge:transparent;
+    --paper:#FFFFFF;--ink:#1D2A20;--sub:#55665A;
+    --line:#D5DFD8;--leaf:#276A42;--leaf-soft:#E3F1E6;
+    --card:#F2F7F3;--focus:#2F7D4F;--track:#E3EAE5;--fill:#2F7D4F;
+    --shadow:0 4px 20px rgba(38,77,52,.13),0 1px 3px rgba(38,77,52,.07);
+    /* 旧名は1リリースだけ別名として残す（レビュー§1） */
+    --sun:var(--accent);--sun-edge:var(--accent);--sun-ink:var(--accent-ink);
+    --amber:var(--focus);--brass:var(--accent);--gauge:var(--fill)}
   @media(prefers-color-scheme:dark){:host{
-    --sun:#2B2612;--sun-edge:#F5C518;--sun-ink:#FFE58A;
-    --paper:rgba(27,26,21,.92);--ink:#F1ECDD;--sub:#B3AB93;
-    --line:rgba(241,236,221,.14);--leaf:#7CCB93;--leaf-soft:rgba(124,203,147,.12);
-    --amber:#F0B35A;--gauge:linear-gradient(90deg,#3FA463 0%,#7CCB93 38%,#D9F2E0 72%,#FFFFFF 100%);
-    --card:rgba(241,236,221,.06);
-    --shadow:0 4px 20px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.25)}}
+    --accent:#237A4C;--accent-sub:#DDEDE3;
+    --paper:#F3F6F4;--line:#CBD6CF;
+    --shadow:0 6px 24px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.3)}}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   [hidden]{display:none!important}
   .wrap{display:flex;flex-direction:column;align-items:flex-end;gap:8px;font:13px/1.5 "Hiragino Sans","Yu Gothic UI",Meiryo,-apple-system,sans-serif;color:var(--ink)}
   .glass{background:var(--paper);-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);border:1px solid var(--line);box-shadow:var(--shadow)}
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   /* バッジ2行: 上段「軽い質問の 23 倍」下段「今日 約7.3 Wh・2回」。44px・押せるのはバッジだけ */
-  .badge{pointer-events:auto;appearance:none;-webkit-appearance:none;background:var(--sun);color:var(--sun-ink);
-    border:1.5px solid var(--sun-edge);border-radius:999px;min-height:44px;padding:5px 14px 5px 10px;
-    box-shadow:0 2px 10px rgba(120,90,0,.18);font:inherit;cursor:pointer;touch-action:manipulation;
+  .badge-wrap{position:relative;display:flex}
+  .badge{position:relative;overflow:hidden;pointer-events:auto;appearance:none;-webkit-appearance:none;background:var(--accent);color:var(--accent-ink);
+    border:1.5px solid var(--accent-edge);border-radius:999px;min-height:44px;padding:5px 14px 5px 10px;
+    box-shadow:0 2px 10px rgba(47,125,79,.16);font:inherit;cursor:pointer;touch-action:manipulation;
     display:flex;align-items:center;gap:8px;text-align:left;
-    transition:transform 180ms cubic-bezier(.34,1.56,.64,1),box-shadow 180ms ease-out}
-  .badge:active{transform:scale(.97) translateY(1px);box-shadow:0 1px 6px rgba(120,90,0,.18);transition-duration:90ms;transition-timing-function:ease-out}
-  .badge.pop{animation:gm-pop 550ms cubic-bezier(.22,1,.36,1)}
-  @keyframes gm-pop{0%{background:#FFFFFF;color:#17301F;transform:scale(1.24);box-shadow:0 0 22px rgba(255,255,255,.95),0 0 34px rgba(124,203,147,.55)}55%{transform:scale(.92)}100%{transform:scale(1)}}
-  .badge:focus-visible,.close:focus-visible,.btn:focus-visible,.guide:focus-visible,.guide-x:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
-  .logo{width:18px;height:18px;flex-shrink:0;color:var(--sun-ink)}
-  .logo.leaf{color:var(--leaf)}
+    transition:transform 120ms ease-out,box-shadow 120ms ease-out}
+  .badge:active{transform:scale(.97) translateY(1px);box-shadow:0 1px 6px rgba(47,125,79,.16)}
+  .badge.pop{animation:gm-pop 280ms cubic-bezier(.2,.8,.2,1)}
+  @keyframes gm-pop{0%{transform:scale(1);box-shadow:0 0 0 0 rgba(47,125,79,0)}50%{transform:scale(1.04);box-shadow:0 0 0 4px rgba(47,125,79,.18)}100%{transform:scale(1);box-shadow:0 0 0 0 rgba(47,125,79,0)}}
+  .badge:focus-visible{outline:2px solid #FFFFFF;outline-offset:0;box-shadow:0 0 0 4px var(--accent)}
+  .close:focus-visible,.btn:focus-visible,.guide:focus-visible,.guide-x:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .logo{width:18px;height:18px;flex-shrink:0;color:var(--leaf)}
+  .badge .logo{color:var(--accent-ink)}
   .logo svg{width:100%;height:100%;display:block}
-  .badge.gen .logo{animation:gm-breathe 1600ms ease-in-out infinite}
-  @keyframes gm-breathe{0%,100%{opacity:.55}50%{opacity:1}}
+  /* 生成中エフェクトはバッジ下辺の進み具合バー1本だけ（レビュー§3.1）。
+     受付・思考中は幅30%の帯が流れ、出力中は対数位置まで伸びる確定表示になる。 */
+  .gen-bar{position:absolute;left:0;right:0;bottom:0;height:2px;overflow:hidden;opacity:0;pointer-events:none;transition:opacity 300ms ease-out}
+  .badge.gen .gen-bar{opacity:1}
+  .badge.gen-fade .gen-bar{opacity:0}
+  .gen-bar i{display:block;height:100%;width:30%;background:var(--accent-sub);transform:translateX(-100%)}
+  .badge.gen .gen-bar i{animation:gm-gen-slide 2.4s linear infinite}
+  .badge.gen-slow .gen-bar i{animation-duration:3.6s}
+  @keyframes gm-gen-slide{from{transform:translateX(-100%)}to{transform:translateX(333%)}}
+  .badge.gen-det .gen-bar i{width:100%;transform-origin:left center;animation:none;transition:transform 250ms linear}
+  .badge.gen-finish .gen-bar i{transition:transform 200ms linear}
+  .gen-dots span{opacity:0;animation:gm-dots 1.2s steps(1,end) infinite}
+  .gen-dots span:nth-child(2){animation-delay:.3s}
+  .gen-dots span:nth-child(3){animation-delay:.6s}
+  @keyframes gm-dots{0%{opacity:0}25%,100%{opacity:1}}
   .b-texts{display:flex;flex-direction:column;justify-content:center;line-height:1.25}
+  .b-text{min-width:9.5em}
   .b-main{font-size:12px;white-space:nowrap}
-  .b-main .num{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
-  .b-sub{font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap;transition:opacity 160ms ease-out}
-  @media(prefers-color-scheme:dark){.b-sub{color:var(--sun-ink);opacity:.75}}
-  .gen-val{display:inline-block;min-width:4.5ch;font-variant-numeric:tabular-nums}
-  .chev{font-size:10px;line-height:1;color:var(--sun-ink);opacity:.6}
+  .b-main .num{font-size:17px;font-weight:700;color:var(--accent-ink);font-variant-numeric:tabular-nums}
+  .b-sub{font-size:11px;color:var(--accent-sub);font-variant-numeric:tabular-nums;white-space:nowrap;transition:opacity 160ms ease-out}
+  .gen-num{display:inline-block;min-width:4.5ch;font-variant-numeric:tabular-nums}
+  .chev{font-size:10px;line-height:1;color:var(--accent-sub)}
   /* 増分チップ: 入力・タップを妨げない */
-  .chip{pointer-events:none;background:var(--leaf-soft);color:var(--leaf);border:1px solid rgba(47,125,79,.35);border-radius:999px;
-    padding:4px 12px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;
-    opacity:0;box-shadow:0 4px 14px rgba(47,125,79,.22)}
-  .chip.show{animation:gm-float-up 2400ms cubic-bezier(.22,1,.36,1) forwards}
-  @keyframes gm-float-up{0%{opacity:0;transform:translateY(6px) scale(.9)}12%{opacity:1;transform:translateY(-10px) scale(1.12)}30%{opacity:1;transform:translateY(-22px) scale(1)}75%{opacity:1;transform:translateY(-34px) scale(1)}100%{opacity:0;transform:translateY(-48px) scale(1)}}
+  .chip{position:absolute;top:calc(100% + 6px);right:0;z-index:2;pointer-events:none;background:var(--leaf-soft);color:var(--leaf);border:1px solid var(--line);border-radius:999px;
+    padding:4px 12px;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:0}
+  .chip.show{animation:gm-chip 2000ms linear forwards}
+  @keyframes gm-chip{0%{opacity:0;transform:translateY(4px);animation-timing-function:ease-out}9%{opacity:1;transform:translateY(0)}89%{opacity:1;transform:translateY(0);animation-timing-function:ease-in}100%{opacity:0;transform:translateY(-4px)}}
   .chip.partial{color:var(--sub)}
   /* 導線ピル（×5以上） */
-  .guide-row{pointer-events:auto;display:flex;align-items:center;gap:2px}
-  .guide{appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:32px;padding:5px 12px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
-  .guide:active{transform:scale(.97) translateY(1px);transition-duration:90ms}
-  .guide-x{appearance:none;-webkit-appearance:none;background:none;border:none;color:var(--sub);width:28px;height:28px;font-size:14px;cursor:pointer;padding:0;touch-action:manipulation}
+  .guide-row{pointer-events:auto;display:flex;align-items:center;gap:8px}
+  .guide{appearance:none;-webkit-appearance:none;color:var(--ink);border-radius:999px;min-height:40px;padding:5px 12px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 120ms ease-out}
+  .guide:active{transform:scale(.97) translateY(1px)}
+  .guide-x{position:relative;appearance:none;-webkit-appearance:none;background:none;border:none;color:var(--sub);width:28px;height:28px;font-size:14px;cursor:pointer;padding:0;touch-action:manipulation}
+  .guide-x::before{content:"";position:absolute;inset:-8px}
   /* パネル */
   .panel{pointer-events:auto;width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 124px);overflow-y:auto;border-radius:20px;transform-origin:top right}
   .panel.opening{animation:gm-in 280ms cubic-bezier(.22,1,.36,1)}
@@ -1768,8 +1780,9 @@
   @keyframes gm-out{to{opacity:0;transform:scale(.97) translateY(-4px)}}
   .p-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;padding:14px 16px 0}
   .p-title{font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--sub);margin:0}
-  .close{appearance:none;-webkit-appearance:none;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--sub);font:400 15px/1 sans-serif;cursor:pointer;display:grid;place-items:center;padding:0;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
-  .close:active{transform:scale(.94);transition-duration:90ms}
+  .close{position:relative;appearance:none;-webkit-appearance:none;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--sub);font:400 15px/1 sans-serif;cursor:pointer;display:grid;place-items:center;padding:0;touch-action:manipulation;transition:transform 120ms ease-out}
+  .close::before{content:"";position:absolute;inset:-8px}
+  .close:active{transform:scale(.94)}
   .p-body{padding:8px 16px 16px;display:grid;gap:14px}
   .sec{display:grid;gap:6px}
   .sec + .sec{border-top:1px solid var(--line);padding-top:12px}
@@ -1777,24 +1790,22 @@
   .today-line{font-size:13px;font-variant-numeric:tabular-nums}
   .today-line b{font-size:20px}
   .muted{color:var(--sub);font-size:12px;line-height:1.5}
-  .warn{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:11.5px;line-height:1.5;color:var(--amber)}
+  .warn{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:11.5px;line-height:1.5;color:var(--sub)}
   .err{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:12px;line-height:1.5}
   .okmsg{border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:12px;line-height:1.5;color:var(--leaf)}
   .heavy{background:var(--card);border-radius:12px;padding:7px 10px;font-size:12px;font-weight:700;display:flex;justify-content:space-between;align-items:center;font-variant-numeric:tabular-nums}
   /* 今のモード見出し＋対数ゲージ */
   .mode-head{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700;line-height:1.4}
-  .mode-head .logo{color:var(--amber)}
-  .mode-head .logo.leaf{color:var(--leaf)}
+  .mode-head .logo{color:var(--leaf)}
   .mode-head .num{font-size:19px;font-variant-numeric:tabular-nums}
   .gauge-wrap{padding:2px 2px 0}
-  .gauge{position:relative;height:6px;border-radius:3px;background:var(--gauge);box-shadow:inset 0 0 0 1px rgba(34,32,26,.18)}
-  .gauge::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(110deg,transparent 25%,rgba(255,255,255,.55) 50%,transparent 75%);background-size:200% 100%;animation:gm-sheen 2.4s linear infinite}
-  @keyframes gm-sheen{from{background-position:120% 0}to{background-position:-80% 0}}
+  .gauge{position:relative;height:6px;border-radius:3px;background:var(--track);box-shadow:inset 0 0 0 1px #B9C9BE}
+  .gauge-fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:inherit;background:linear-gradient(90deg,#2F7D4F 0%,#6FB287 55%,#CDEBD6 82%,#FFFFFF 100%);box-shadow:inset 0 0 0 1px rgba(31,92,56,.35)}
   .gauge-dot{position:absolute;z-index:2;top:50%;width:12px;height:12px;border-radius:50%;background:#1F5C38;border:2px solid #FFFFFF;box-shadow:0 0 0 1.5px var(--ink),0 1px 4px rgba(0,0,0,.3);transform:translate(-50%,-50%)}
   .gauge-ticks{display:flex;justify-content:space-between;font-size:10.5px;color:var(--sub);margin-top:3px}
   /* 推定の幅バー（対数スケール） */
-  .rangebar{position:relative;height:6px;border-radius:3px;background:var(--card);margin:4px 2px 0}
-  .rangebar i{position:absolute;top:0;height:100%;border-radius:3px;background:var(--gauge);opacity:.85}
+  .rangebar{position:relative;height:6px;border-radius:3px;background:var(--track);margin:4px 2px 0}
+  .rangebar i{position:absolute;top:0;height:100%;border-radius:3px;background:var(--fill)}
   .rangebar b{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;background:#1F5C38;border:2px solid #FFFFFF;box-shadow:0 0 0 1.5px var(--ink),0 1px 4px rgba(0,0,0,.3);transform:translate(-50%,-50%)}
   /* 換算: 主役はスマホ、2番手は電気代 */
   .conv{display:grid;gap:8px}
@@ -1810,57 +1821,62 @@
   .eco .src{opacity:.75;font-size:10.5px}
   .week-bars{display:flex;align-items:flex-end;gap:6px;height:44px;padding-top:4px}
   .wb{flex:1;display:grid;gap:3px;justify-items:center}
-  .wb i{display:block;width:100%;max-width:22px;border-radius:4px 4px 2px 2px;background:var(--card);min-height:3px}
-  .wb i.max{background:var(--sun-edge)}
+  .wb i{display:block;width:100%;max-width:22px;border-radius:4px 4px 2px 2px;background:var(--track);min-height:3px}
+  .wb i.max{background:var(--fill)}
   .wb span{font-size:9.5px;color:var(--sub)}
   .kv{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
   .kv strong{font-size:14px;font-variant-numeric:tabular-nums}
   .tier-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .tier{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;background:var(--card);color:var(--sub)}
   .tier[data-t="S"],.tier[data-t="A"]{color:var(--ink)}
-  .tier[data-t="S"]{box-shadow:inset 0 0 0 1px var(--sun-edge)}
+  .tier[data-t="S"]{box-shadow:inset 0 0 0 1px var(--fill)}
   .bar{height:6px;background:var(--card);border-radius:3px;overflow:hidden}
-  .bar i{display:block;height:100%;background:var(--sun-edge);border-radius:3px;width:0;transition:width 400ms cubic-bezier(.22,1,.36,1)}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,#2F7D4F 0%,#6FB287 55%,#CDEBD6 82%,#FFFFFF 100%);box-shadow:inset 0 0 0 1px rgba(31,92,56,.35);border-radius:3px;width:0;transition:width 400ms cubic-bezier(.22,1,.36,1)}
   details.more{border-top:1px solid var(--line);padding-top:10px}
   details.more summary{font-size:12px;font-weight:700;color:var(--sub);cursor:pointer;padding:2px 0}
   .more-body{display:grid;gap:6px;padding-top:8px}
   .join-box,.consent-box,.setup-box,.acct-box{background:var(--card);border-radius:14px;padding:12px;font-size:12px;line-height:1.6;display:grid;gap:8px}
   .setup-title{font-size:13px;font-weight:700;margin:0}
   .consent-actions,.actions{display:flex;gap:8px;flex-wrap:wrap}
-  .btn{appearance:none;-webkit-appearance:none;min-height:36px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
-  .btn:active{transform:scale(.98);transition-duration:100ms;transition-timing-function:ease-out}
-  .btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-  .btn.sm{min-height:32px;padding:4px 12px;font-size:12px}
+  .btn{appearance:none;-webkit-appearance:none;min-height:44px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;touch-action:manipulation;transition:transform 120ms ease-out}
+  .btn:active{transform:scale(.98)}
+  .btn.pri{background:var(--leaf);color:#FFFFFF;border-color:var(--leaf)}
+  .btn.sm{min-height:44px;padding:4px 12px;font-size:12px}
   .btn:disabled{opacity:.5;cursor:default}
   .link-form{display:grid;gap:8px}
   .inp{width:100%;min-height:40px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);font:16px/1.3 inherit}
-  .inp:focus{outline:2px solid var(--amber);outline-offset:1px}
-  .opt-link{appearance:none;-webkit-appearance:none;background:none;border:none;padding:4px 0;color:var(--sub);font:inherit;font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
+  .inp:focus{outline:2px solid var(--focus);outline-offset:1px}
+  .opt-link{appearance:none;-webkit-appearance:none;background:none;border:none;padding:10px 0;color:var(--sub);font:inherit;font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
   .note{border-top:1px solid var(--line);padding-top:10px;font-size:11px;line-height:1.55;color:var(--sub);margin:0}
   @media(prefers-reduced-motion:reduce){
     .badge,.guide,.close,.btn,.bar i{transition:none}
-    .badge.gen .logo{animation:none}
+    .badge.gen .gen-bar i,.gen-dots span{animation:none}
+    .badge.gen:not(.gen-det) .gen-bar{opacity:0}
+    .badge.gen-det .gen-bar i{transition:none}
+    .gen-dots{display:none}
     .badge.pop{animation:none}
     .chip{transform:none;transition:opacity 120ms ease-out}
     .chip.show{animation:none;opacity:1;transform:none}
-    .gauge::after{animation:none}
     .panel.opening,.panel.closing{animation:gm-fade 120ms ease-out}
     @keyframes gm-fade{from{opacity:0}to{opacity:1}}
   }
 </style>
 <div class="wrap">
-  <button type="button" class="badge" aria-expanded="false" aria-controls="gm-panel" aria-label="電力メーター" aria-busy="false">
+  <div class="badge-wrap">
+  <button type="button" class="badge" aria-expanded="false" aria-controls="gm-panel" aria-busy="false">
     <span class="logo" data-f="bLogo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C5 10 10 4.5 20 4c.5 10-5 15.5-14 15"/><path d="M5 19c1.5-4 4-7.5 7.5-10.5"/><path d="M13.5 6.5 10 12h3l-1.8 4.5L15 11h-3z" fill="currentColor" stroke="none"/></svg></span>
-    <span class="b-texts">
+    <span class="b-texts b-text">
       <span class="b-main" data-f="bMult">軽い質問なみ</span>
       <span class="b-sub" data-f="bSub">今日 0 Wh・0回</span>
     </span>
     <span class="chev" aria-hidden="true">▾</span>
+    <span class="gen-bar" aria-hidden="true"><i data-f="genBarFill"></i></span>
   </button>
   <div class="chip" data-f="chip" hidden aria-hidden="true"></div>
+  </div>
   <div class="sr-only" data-f="live" aria-live="polite"></div>
   <div class="guide-row" hidden>
-    <button type="button" class="guide glass" data-f="guideBtn">軽いモードに戻す ›</button>
+    <button type="button" class="guide glass" data-f="guideBtn">モデルを切り替える ›</button>
     <button type="button" class="guide-x" data-f="guideX" aria-label="この提案を閉じる">×</button>
   </div>
   <section id="gm-panel" class="panel glass" aria-label="Gemini電力メーター詳細" hidden>
@@ -1884,7 +1900,7 @@
 
       <div class="sec">
         <p class="sec-h">今日</p>
-        <div class="today-line">今日の推定 <b data-f="tWh">0</b> Wh<span class="muted" data-f="tCnt"></span></div>
+        <div class="today-line"><b data-f="tWh">0</b> Wh<span class="muted" data-f="tCnt"></span></div>
         <div class="rangebar" data-f="rangeBar" hidden><i data-f="rangeSeg"></i><b data-f="rangeDot"></b></div>
         <span class="muted" data-f="tRange" hidden></span>
         <div class="heavy" data-f="tHeavy" hidden><span>画像・動画（別枠）</span><span data-f="tHeavyVal"></span></div>
@@ -1901,7 +1917,7 @@
         </div>
         <span class="muted">軽い質問 = Flash・思考なし・短い質問1回 ≒ 0.24 Wh</span>
         <div class="gauge-wrap" data-f="gaugeWrap">
-          <div class="gauge"><span class="gauge-dot" data-f="gaugeDot" style="left:0%"></span></div>
+          <div class="gauge"><span class="gauge-fill" data-f="gaugeFill"></span><span class="gauge-dot" data-f="gaugeDot" style="left:0%"></span></div>
           <div class="gauge-ticks"><span>軽い</span><span>×10</span><span>×100</span></div>
         </div>
         <div class="warn" data-f="modelWarn" hidden></div>
@@ -1983,7 +1999,7 @@
         <button type="button" class="opt-link" data-f="optOutLink" hidden>同意を取り消して回数だけに戻す</button>
       </div>
 
-      <p class="note" data-f="note">※推定値です。Safariのgemini.google.com上だけを数えます。文字数だけを数え、本文は保存も送信もしません。</p>
+      <p class="note" data-f="note">※推定値です。gemini.google.com（Web版）だけを数えます。文字数だけを数え、本文は保存も送信もしません。</p>
     </div>
   </section>
 </div>`;
@@ -2005,6 +2021,36 @@
     if (kind === 'unknown') { add('今日の平均 '); add(multNum(m), 'num'); add(' 倍'); return; }
     if (m < 1.5) { add('軽い質問なみ'); return; }
     add('軽い質問の '); add(multNum(m), 'num'); add(' 倍');
+  };
+  /* モード変化時、上段の倍率を前の値から400msでカウントアップ（レビュー§5-1）。
+     初回・不明・同意前・reduced-motion は即時。draw の再描画で上書きしない。 */
+  let badgeMultShown = null, badgeMultKind = '', badgeMultAnim = 0, badgeMultTarget = null;
+  const renderBadgeMult = (m, kind) => {
+    const el = f('bMult');
+    const animatable = kind === 'mode' && badgeMultKind === 'mode' &&
+      badgeMultShown > 0 && m > 0 && Math.abs(m - badgeMultShown) > 0.05 && !reduced() &&
+      typeof requestAnimationFrame === 'function';
+    if (badgeMultAnim && badgeMultTarget === m && kind === badgeMultKind) return;
+    cancelAnimationFrame(badgeMultAnim); badgeMultAnim = 0; badgeMultTarget = null;
+    if (!animatable) {
+      badgeMultShown = m; badgeMultKind = kind;
+      renderMult(el, m, kind);
+      updateBadgeLabel();
+      return;
+    }
+    const from = badgeMultShown;
+    badgeMultTarget = m;
+    const t0 = performance.now();
+    const step = t => {
+      const pr = Math.min(1, (t - t0) / 400);
+      const eased = 1 - Math.pow(1 - pr, 4); // cubic-bezier(.16,1,.3,1) 相当
+      const v = from + (m - from) * eased;
+      badgeMultShown = v;
+      renderMult(el, v, kind);
+      if (pr < 1) badgeMultAnim = requestAnimationFrame(step);
+      else { badgeMultAnim = 0; badgeMultTarget = null; badgeMultShown = m; renderMult(el, m, kind); updateBadgeLabel(); }
+    };
+    badgeMultAnim = requestAnimationFrame(step);
   };
   // 対数ゲージ位置: ×1 左端・×10 中央・×100 右端
   const gaugePos = m => Math.max(0, Math.min(1, Math.log10(Math.max(1, m || 1)) / 2));
@@ -2061,15 +2107,18 @@
   let unlinkArmAt = 0;
   let lastMode = { model: 'unk', think: 'unk', label: '', via: 'default' };
 
-  /* ---- 生成中アニメーション（設計書§4＋スウォーム案） ----
-     完全ランダムではなく単調増加カウントアップ＋下位桁ジッター＋「~」表記。
-     減る動きは禁止。タイマーは1本、hidden 中は更新停止、入力は妨げない。 */
+  /* ---- 生成中表示（レビュー§3「目盛りが進むメーター」） ----
+     表示値は出力文字数からの推定だけから作る（経過時間・乱数なし）。
+     center/lo が3倍未満のうちは数字を出さず「計算中／考え中 N秒」。
+     エフェクトはバッジ下辺の進み具合バー1本。更新4Hz、60秒超と
+     reduced-motion は1Hz、document.hidden の間は止める。 */
   const gen = {
-    active: new Map(), // eid -> {feat, lo, hi, center, ending, partial, fallbackTimer}
-    timer: 0, startedAt: 0, shown: 0, lo: 0, hi: 0,
+    active: new Map(), // eid -> {feat, lo, hi, center, hasOut, ending, partial, fallbackTimer}
+    timer: 0, startedAt: 0, shown: 0, displayed: false, lo: 0, hi: 0, center: 0, hasOut: false,
     normalSub: '', prevTodayMwh: 0, todayCount: 0,
     seenLastDone: 0, chipSum: 0, chipCount: 0, chipPartial: false,
-    chipHideTimer: 0, chipRemoveTimer: 0, countAnim: 0, consumed: new Set()
+    chipHideTimer: 0, chipRemoveTimer: 0, countAnim: 0, countDelayTimer: 0, finishTimer: 0,
+    consumed: new Set()
   };
   const genToday = () => {
     if (GM.e1Enabled(o) && !o.v1Fallback) {
@@ -2079,61 +2128,116 @@
     const n = GM.today(o);
     return { w: n * 240, c: n };
   };
+  // バッジの読み上げは表示文言そのもの（aria-label で上書きしない。描画ごとに更新）
+  const updateBadgeLabel = () => {
+    const main = f('bMult').textContent.trim();
+    const sub = f('bSub').textContent.trim();
+    badge.setAttribute('aria-label', `電力メーター。${main}。${sub}`);
+  };
   const setNormalSub = (wMwh, c) => {
     gen.todayCount = c;
     gen.normalSub = `今日 約${wMwh > 0 ? GE.sig2(wMwh) : '0'} Wh・${c}回`;
-    if (gen.active.size === 0) f('bSub').textContent = gen.normalSub;
+    if (gen.active.size === 0 && !gen.finishTimer) {
+      f('bSub').dataset.phase = '';
+      f('bSub').textContent = gen.normalSub;
+    }
+    updateBadgeLabel();
+  };
+  const genRange = () => {
+    let lo = 0, hi = 0, center = 0, hasOut = false;
+    for (const e of gen.active.values()) {
+      lo += e.lo; hi += e.hi; center += e.center || 0; hasOut = hasOut || !!e.hasOut;
+    }
+    gen.lo = lo; gen.hi = Math.max(hi, lo); gen.center = center; gen.hasOut = hasOut;
+  };
+  const setGenBar = (det, scale) => {
+    badge.classList.toggle('gen-det', !!det);
+    if (det) f('genBarFill').style.transform = `scaleX(${scale})`;
+    else f('genBarFill').style.transform = '';
   };
   const renderGenSub = () => {
     const el = f('bSub');
-    if (reduced()) { el.textContent = '計測中…'; return; }
-    el.textContent = '';
-    const pre = document.createElement('span');
-    pre.textContent = 'この質問 ';
-    const val = document.createElement('span');
-    val.className = 'gen-val';
-    val.setAttribute('aria-hidden', 'true');
-    val.textContent = '~' + GE.sig2(gen.shown) + ' Wh';
-    el.append(pre, val);
-  };
-  const genRange = () => {
-    let lo = 0, hi = 0, center = 0;
-    for (const e of gen.active.values()) { lo += e.lo; hi += e.hi; center += e.center || 0; }
-    gen.lo = lo; gen.hi = Math.max(hi, lo); gen.center = center;
+    const elapsed = Date.now() - gen.startedAt;
+    const sec = Math.floor(elapsed / 1000);
+    const showNum = gen.displayed || (gen.hasOut && gen.lo > 0 && gen.center / gen.lo >= 3);
+    const phase = showNum ? 'out' : (reduced() ? 'calc' : (elapsed > 3000 ? 'think' : 'wait'));
+    badge.classList.toggle('gen-slow', !showNum && elapsed > 12000);
+    if (showNum) setGenBar(true, genBarScale(gen.shown, gen.lo, gen.hi));
+    else setGenBar(false, 0);
+    if (el.dataset.phase !== phase) {
+      el.dataset.phase = phase;
+      el.textContent = '';
+      const add = (txt, cls) => {
+        const sp = document.createElement('span');
+        if (cls) sp.className = cls;
+        sp.textContent = txt;
+        el.append(sp);
+        return sp;
+      };
+      if (phase === 'out') {
+        add('この質問 約');
+        add(GE.sig2(gen.shown), 'gen-num').setAttribute('aria-hidden', 'true');
+        add(' Wh');
+      } else if (phase === 'think') {
+        add('考え中 ');
+        add(String(sec), 'gen-sec');
+        add('秒');
+      } else if (phase === 'calc') {
+        add('計算中（');
+        add(String(sec), 'gen-sec');
+        add('秒）');
+      } else {
+        add('計算中');
+        const dots = add('', 'gen-dots');
+        dots.setAttribute('aria-hidden', 'true');
+        for (let i = 0; i < 3; i++) {
+          const d = document.createElement('span');
+          d.textContent = '・';
+          dots.append(d);
+        }
+      }
+    } else if (phase === 'out') {
+      const num = el.querySelector('.gen-num');
+      if (num) num.textContent = GE.sig2(gen.shown);
+    } else if (phase === 'think' || phase === 'calc') {
+      const secEl = el.querySelector('.gen-sec');
+      if (secEl) secEl.textContent = String(sec);
+    }
+    updateBadgeLabel();
   };
   const scheduleGenTick = () => {
     clearTimeout(gen.timer);
-    if (gen.active.size === 0) return;
+    if (gen.active.size === 0 || document.hidden) return; // hidden 中は止め、復帰時に再開
     const elapsed = Date.now() - gen.startedAt;
-    const interval = document.hidden ? 500 : (elapsed > 20000 ? 200 : 70);
-    gen.timer = setTimeout(genTick, interval);
+    gen.timer = setTimeout(genTick, (elapsed > 60000 || reduced()) ? 1000 : 250);
   };
   function genTick() {
     if (gen.active.size === 0) return;
-    if (!document.hidden && !reduced()) {
+    if (!document.hidden) {
       genRange();
-      gen.shown = nextGenValue(gen.shown, gen.lo, gen.hi, Date.now() - gen.startedAt, Math.random(), gen.center);
-      const val = root.querySelector('.gen-val');
-      if (val) val.textContent = '~' + GE.sig2(gen.shown) + ' Wh';
-      else renderGenSub();
+      const next = nextGenValue(gen.shown, gen.hasOut ? gen.center : 0, gen.lo);
+      if (next != null) { gen.shown = next; gen.displayed = true; }
+      renderGenSub();
     }
     scheduleGenTick();
   }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && gen.active.size > 0) { genTick(); }
+  });
   const popBadge = () => {
     if (reduced()) return;
     badge.classList.remove('pop');
     void badge.offsetWidth;
     badge.classList.add('pop');
-    setTimeout(() => badge.classList.remove('pop'), 570);
+    setTimeout(() => badge.classList.remove('pop'), 300);
   };
   const hideChip = () => {
     const chip = f('chip');
     clearTimeout(gen.chipHideTimer); clearTimeout(gen.chipRemoveTimer);
-    // gm-float-up が2400msでフェードアウトまで担うので、ここでは即隠す
     chip.hidden = true; chip.classList.remove('show', 'partial');
     gen.chipSum = 0; gen.chipCount = 0; gen.chipPartial = false;
   };
-  // 増分チップ。表示中なら合算して1つにまとめる（キュー禁止）
+  // 増分チップ。表示中なら合算して1つにまとめる（キュー禁止）。入場180ms→静止1600ms→退場240ms
   const showChip = (wMwh, partial) => {
     gen.chipSum += wMwh;
     gen.chipCount += 1;
@@ -2146,10 +2250,10 @@
     chip.classList.toggle('partial', gen.chipPartial);
     chip.hidden = false;
     chip.classList.remove('show');
-    void chip.offsetWidth; // 合算時も浮き上がりアニメーションを再始動
+    void chip.offsetWidth; // 合算時も入場アニメーションを再始動
     requestAnimationFrame(() => chip.classList.add('show'));
     clearTimeout(gen.chipHideTimer);
-    gen.chipHideTimer = setTimeout(hideChip, 2400); // gm-float-up 合計2400ms
+    gen.chipHideTimer = setTimeout(hideChip, 2000);
   };
   const countUpToday = () => {
     const { w, c } = genToday();
@@ -2157,8 +2261,10 @@
     gen.todayCount = c;
     gen.normalSub = `今日 約${w > 0 ? GE.sig2(w) : '0'} Wh・${c}回`;
     const el = f('bSub');
+    el.dataset.phase = '';
     if (reduced() || typeof requestAnimationFrame !== 'function' || !(w > from)) {
       el.textContent = gen.normalSub;
+      updateBadgeLabel();
       return;
     }
     cancelAnimationFrame(gen.countAnim);
@@ -2169,27 +2275,63 @@
       const v = from + (w - from) * eased;
       el.textContent = `今日 約${GE.sig2(v)} Wh・${c}回`;
       if (pr < 1) gen.countAnim = requestAnimationFrame(step);
-      else el.textContent = gen.normalSub;
+      else { el.textContent = gen.normalSub; updateBadgeLabel(); }
     };
     gen.countAnim = requestAnimationFrame(step);
   };
-  const finishGenDisplay = () => {
+  // final: {w, partial, lo, hi}。確定は「この質問 2.5 Wh」を600ms見せてから合計へ
+  // （チップ入場180ms＋静止300ms後より遅いので、カウントアップがチップに隠れない）。
+  // 打ち切りは「途中まで 約◯Wh」＋バーのフェードアウト（輪なし）。
+  const finishGenDisplay = final => {
     clearTimeout(gen.timer);
-    badge.classList.remove('gen');
-    badge.setAttribute('aria-busy', 'false');
     gen.shown = 0;
-    countUpToday();
+    gen.displayed = false;
+    if (!final) {
+      badge.classList.remove('gen', 'gen-slow', 'gen-det', 'gen-finish', 'gen-fade');
+      badge.setAttribute('aria-busy', 'false');
+      countUpToday();
+      return;
+    }
+    const el = f('bSub');
+    el.dataset.phase = 'final';
+    el.textContent = final.partial
+      ? `途中まで 約${GE.sig2(final.w)} Wh`
+      : `この質問 ${GE.sig2(final.w)} Wh`;
+    updateBadgeLabel();
+    if (final.partial) {
+      badge.classList.add('gen-fade');
+    } else {
+      badge.classList.add('gen-finish');
+      setGenBar(true, genBarScale(final.w, final.lo, final.hi));
+      setTimeout(() => badge.classList.add('gen-fade'), 200);
+    }
+    clearTimeout(gen.finishTimer);
+    gen.finishTimer = setTimeout(() => {
+      gen.finishTimer = 0;
+      badge.classList.remove('gen', 'gen-slow', 'gen-det', 'gen-finish', 'gen-fade');
+      badge.setAttribute('aria-busy', 'false');
+      countUpToday();
+    }, 600);
   };
   const onGenStartUI = (eid, feat) => {
-    const est = GE.estimate({ model: feat?.model, think: feat?.think });
+    const est = GE.estimate({
+      model: feat?.model, think: feat?.think,
+      inChars: feat?.inChars ?? null, files: feat?.files || 0
+    });
+    clearTimeout(gen.finishTimer); gen.finishTimer = 0;
+    cancelAnimationFrame(gen.countAnim);
+    badge.classList.remove('gen-finish', 'gen-fade');
     if (gen.active.size === 0) {
       gen.startedAt = Date.now();
       gen.prevTodayMwh = genToday().w;
-      gen.shown = est.lo;
+      gen.shown = 0;
+      gen.displayed = false;
     }
-    gen.active.set(eid, { feat: feat || {}, lo: est.lo, hi: est.hi, center: 0, ending: false, partial: false, fallbackTimer: 0 });
+    gen.active.set(eid, {
+      feat: feat || {}, lo: est.lo, hi: est.hi, center: 0, hasOut: false,
+      ending: false, partial: false, fallbackTimer: 0
+    });
     genRange();
-    gen.shown = Math.max(gen.shown, Math.min(gen.lo, gen.hi));
     badge.classList.add('gen');
     badge.setAttribute('aria-busy', 'true');
     renderGenSub();
@@ -2198,8 +2340,12 @@
   const onGenTickUI = (eid, chars) => {
     const e = gen.active.get(eid);
     if (!e || !chars) return;
-    // 途中推定を中心に置く。表示は単調増加のまま（nextGenValue が下限を守る）
-    e.center = GE.estimate({ model: e.feat.model, think: e.feat.think, inChars: e.feat.inChars ?? null, outChars: chars, files: e.feat.files || 0 }).w;
+    // 出力文字数からの推定だけを中心・幅に使う（lo/hi/center は複数生成で合計）
+    const est = GE.estimate({
+      model: e.feat.model, think: e.feat.think,
+      inChars: e.feat.inChars ?? null, outChars: chars, files: e.feat.files || 0
+    });
+    e.lo = est.lo; e.hi = est.hi; e.center = est.w; e.hasOut = true;
   };
   const removeGen = eid => {
     const e = gen.active.get(eid);
@@ -2218,10 +2364,15 @@
     // 来なければ控えめに打ち切り表示して生成中表示を残さない。
     e.fallbackTimer = setTimeout(() => {
       if (!gen.active.has(eid)) return;
-      const approx = gen.shown;
+      genRange();
+      const approx = gen.displayed ? gen.shown : (gen.center > 0 ? gen.center : gen.lo);
+      const { lo, hi } = gen;
       gen.consumed.add(eid); // 後から lastDone が来ても二重にチップを出さない
-      removeGen(eid);
+      clearTimeout(e.fallbackTimer);
+      gen.active.delete(eid);
       showChip(approx, true);
+      if (gen.active.size === 0) finishGenDisplay({ w: approx, partial: true, lo, hi });
+      else { genRange(); renderGenSub(); }
     }, 1600);
   };
   const processLastDone = ld => {
@@ -2229,18 +2380,22 @@
     gen.seenLastDone = ld.t;
     if (gen.consumed.has(ld.eid)) { gen.consumed.delete(ld.eid); return; }
     const wasActive = gen.active.has(ld.eid);
+    let finalRange = null;
     if (wasActive) {
       const e = gen.active.get(ld.eid);
       clearTimeout(e.fallbackTimer);
+      genRange();
+      finalRange = { lo: gen.lo, hi: gen.hi };
       gen.active.delete(ld.eid);
-      // 同時生成中は残りの下限に確定分を足し、表示が減らないようにする
-      if (gen.active.size > 0) { genRange(); gen.shown = Math.max(gen.shown, gen.lo); renderGenSub(); }
+      if (gen.active.size > 0) { genRange(); renderGenSub(); }
     }
     if (!ld.partial) popBadge();
     showChip(ld.w || 0, !!ld.partial);
     const t = genToday();
     f('live').textContent = `この質問 約${GE.sig2(ld.w || 0)} Wh。今日 約${t.w > 0 ? GE.sig2(t.w) : '0'} Wh`;
-    if (wasActive && gen.active.size === 0) finishGenDisplay();
+    if (wasActive && gen.active.size === 0) {
+      finishGenDisplay({ w: ld.w || 0, partial: !!ld.partial, lo: finalRange.lo, hi: finalRange.hi });
+    }
   };
   gen.seenLastDone = o.lastDone?.t || 0; // 起動時に過去の確定を再生しない
 
@@ -2282,7 +2437,7 @@
     }
     if (target) { target.click(); guideDismissed = true; guideRow.hidden = true; }
     else {
-      guideNote = '画面上部のモデル名をタップすると、軽いモードに切り替えられます。';
+      guideNote = '画面上部のモデル名をタップすると、モデルを切り替えられます。';
       setOpen(true);
       draw();
     }
@@ -2421,12 +2576,7 @@
     }
   }
 
-  const setLogoLeaf = mult => {
-    const leaf = mult > 0 && mult < 3;
-    f('bLogo').classList.toggle('leaf', leaf);
-    f('pLogo').classList.toggle('leaf', leaf);
-  };
-  // パネル見出し「Neon 高 は 軽い質問の約23倍」＋対数ゲージ
+  // パネル見出し「Neon 高：軽い質問の約23倍」＋対数ゲージ（温度計型）
   const drawModeHead = (mult, kind, label) => {
     const el = f('heroHead');
     el.textContent = '';
@@ -2438,14 +2588,14 @@
     };
     if (kind === 'unconsented') add('タップして計測を開始');
     else if (!(mult > 0)) add(kind === 'unknown' ? '今のモードを読み取れていません' : '軽い質問なみ');
-    else if (mult < 1.5 && kind !== 'unknown') add(`${label || '今のモード'} は 軽い質問なみ`);
+    else if (mult < 1.5 && kind !== 'unknown') add(`${label || '今のモード'}：軽い質問なみ`);
     else {
-      add(`${label || (kind === 'unknown' ? '今日の平均' : '今のモード')} は 軽い質問の約`);
+      add(`${label || (kind === 'unknown' ? '今日の平均' : '今のモード')}：軽い質問の約`);
       add(multNum(mult), 'num');
       add('倍');
     }
     f('gaugeDot').style.left = (gaugePos(mult) * 100) + '%';
-    setLogoLeaf(mult);
+    f('gaugeFill').style.width = (gaugePos(mult) * 100) + '%';
   };
   // 換算: スマホ（言葉＋幅）と電気代（幅併記）。エアコン/LED は「くわしく」へ
   const drawConversion = (tWh, loWh, hiWh) => {
@@ -2497,7 +2647,7 @@
     const avgMult = td.c > 0 ? multFromMwh(td.w / td.c) : 0;
     const badgeMult = modeKnown ? modeMult : avgMult;
 
-    renderMult(f('bMult'), badgeMult, modeKnown ? 'mode' : 'unknown');
+    renderBadgeMult(badgeMult, modeKnown ? 'mode' : 'unknown');
     setNormalSub(td.w, td.c);
     updateGuide(modeKnown ? modeMult : 0);
     drawModeHead(badgeMult, modeKnown ? 'mode' : 'unknown',
@@ -2585,7 +2735,7 @@
       f('teamGoalSec').hidden = true;
     }
 
-    f('note').textContent = '※推定値です。Safariのgemini.google.com上だけを数えます。文字数だけを数え、本文は保存も送信もしません。';
+    f('note').textContent = '※推定値です。gemini.google.com（Web版）だけを数えます。文字数だけを数え、本文は保存も送信もしません。';
   }
 
   function drawV1() {
@@ -2598,7 +2748,7 @@
     const pace = GM.pace(myW, myM, GM.obsDays(o));
 
     const unconsented = !o.cvPrompted && !GM.optedIn(o);
-    renderMult(f('bMult'), 1, unconsented ? 'unconsented' : 'mode');
+    renderBadgeMult(1, unconsented ? 'unconsented' : 'mode');
     setNormalSub(n * 240, n);
     updateGuide(0);
     drawModeHead(1, unconsented ? 'unconsented' : 'mode', '1回あたり');
@@ -2635,7 +2785,7 @@
     tierEl.textContent = pace.ready ? `ティア ${pace.tier}（${pace.label}）` : '計測中';
     f('tierNote').textContent = pace.ready ? '自分の過去ペース比' : `週${GM.MIN_WEEK}回未満または記録蓄積中`;
 
-    f('note').textContent = '※推定値です。Safariのgemini.google.com上だけを数えます。未同意のため文字数は数えず回数のみで推定しています。';
+    f('note').textContent = '※推定値です。gemini.google.com（Web版）だけを数えます。未同意のため文字数は数えず回数のみで推定しています。';
   }
 
   function draw() {

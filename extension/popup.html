@@ -1,10 +1,10 @@
 <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>Gemini電力メーター</title><style>
-:root{--sun:#FFD43B;--sun-edge:#E0B400;--sun-ink:#1F1A08;--paper:#FFFBEA;--glass:var(--paper);--ink:#22201A;--sub:#6B6450;--line:rgba(34,32,26,.12);--leaf:#2F7D4F;--leaf-soft:#E3F1E6;--amber:#B7791F;--brass:var(--amber);--gauge:linear-gradient(90deg,#2F7D4F 0%,#5FAF7A 38%,#CDEBD6 72%,#FFFFFF 100%);--card:rgba(34,32,26,.05)}
-@media(prefers-color-scheme:dark){:root{--sun:#2B2612;--sun-edge:#F5C518;--sun-ink:#FFE58A;--paper:#1B1A15;--ink:#F1ECDD;--sub:#B3AB93;--line:rgba(241,236,221,.14);--leaf:#7CCB93;--leaf-soft:rgba(124,203,147,.12);--amber:#F0B35A;--gauge:linear-gradient(90deg,#3FA463 0%,#7CCB93 38%,#D9F2E0 72%,#FFFFFF 100%);--card:rgba(241,236,221,.06)}}
+:root{--accent:#1F6E46;--accent-ink:#FFFFFF;--accent-sub:#DCEBE2;--accent-edge:transparent;--paper:#FFFFFF;--ink:#1D2A20;--sub:#55665A;--leaf:#276A42;--leaf-soft:#E3F1E6;--line:#D5DFD8;--card:#F2F7F3;--focus:#2F7D4F;--track:#E3EAE5;--fill:#2F7D4F;--sun:var(--accent);--sun-edge:var(--accent-edge);--sun-ink:var(--accent-ink);--amber:var(--fill);--brass:var(--fill);--gauge:var(--fill);--glass:var(--paper)}
+@media(prefers-color-scheme:dark){:root{--accent:#237A4C;--accent-sub:#DDEDE3;--paper:#F3F6F4;--line:#CBD6CF}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;width:380px;font:14px/1.55 "Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;color:var(--ink);background:var(--glass)}
 header{padding:16px 16px 4px;display:flex;justify-content:space-between;align-items:flex-end;gap:8px}
-header b{font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}
+header b{font-size:34px;line-height:1.1;color:var(--leaf);font-variant-numeric:tabular-nums}
 header small{font-size:14px;margin-left:4px;color:var(--sub)}
 header div:last-child{text-align:right}
 #hdrLabel{font-size:11.5px;font-weight:700;letter-spacing:.06em;color:var(--sub)}
@@ -20,12 +20,12 @@ dd small{display:block;font-size:11px;font-weight:400;color:var(--sub);margin-to
 .heavy{background:var(--card);border-radius:12px;padding:7px 10px;font-size:13px;font-weight:700;display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-variant-numeric:tabular-nums}
 .consent{background:var(--card);border-radius:14px;padding:12px;margin-bottom:12px;display:grid;gap:8px;font-size:12.5px;line-height:1.6}
 .consent-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
-button{min-height:38px;border:1px solid var(--line);border-radius:999px;background:var(--glass);color:var(--ink);font:inherit;font-weight:700;cursor:pointer;padding:5px 16px;transition:transform 180ms cubic-bezier(.34,1.56,.64,1)}
-button:active{transform:scale(.98);transition-duration:100ms;transition-timing-function:ease-out}
+button{min-height:40px;border:1px solid var(--line);border-radius:999px;background:var(--glass);color:var(--ink);font:inherit;font-weight:700;cursor:pointer;padding:5px 16px;transition:transform 120ms ease-out}
+button:active{transform:scale(.98)}
 button:disabled{opacity:.45}
-.k{background:var(--ink);color:var(--glass);border-color:var(--ink)}
-input:not([type=checkbox]){width:100%;min-height:38px;border:1px solid var(--line);border-radius:12px;background:var(--glass);color:var(--ink);font:inherit;padding:5px 12px}
-:focus-visible{outline:2px solid var(--brass);outline-offset:1px}
+.k{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+input:not([type=checkbox]){width:100%;min-height:40px;border:1px solid var(--line);border-radius:12px;background:var(--glass);color:var(--ink);font:inherit;padding:5px 12px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 form,.g{display:grid;gap:6px;margin-top:8px}
 label{font-weight:700;font-size:13px}
 #tt{margin-bottom:14px}
@@ -45,16 +45,16 @@ dd{margin:2px 0 0;font-size:17px;font-weight:700;line-height:1.3;font-variant-nu
 .rk-head{display:grid;gap:2px}
 ol{list-style:none;margin:8px 0 0;padding:0;max-height:220px;overflow-y:auto}
 li{padding:7px 6px;border-top:1px solid var(--line)}
-li.me{background:var(--card);border-radius:8px;box-shadow:inset 2px 0 0 var(--brass)}
+li.me{background:var(--card);border-radius:8px;box-shadow:inset 2px 0 0 var(--fill)}
 .r{display:flex;gap:6px;align-items:center}
 .pos{min-width:20px;font-weight:700;font-size:13px;color:var(--sub);font-variant-numeric:tabular-nums}
 .r b{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13.5px}
 .metric{font-weight:700;font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tier{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;background:var(--card);color:var(--sub)}
-.tier[data-t="S"]{color:var(--ink);box-shadow:inset 0 0 0 1px var(--brass)}
+.tier[data-t="S"]{color:var(--ink);box-shadow:inset 0 0 0 1px var(--fill)}
 .tier[data-t="A"]{color:var(--ink)}
-.bar{height:6px;background:var(--card);border-radius:3px;overflow:hidden;margin:5px 0 3px}
-.bar i{display:block;height:100%;background:var(--brass);border-radius:3px}
+.bar{height:6px;background:var(--track);border-radius:3px;overflow:hidden;margin:5px 0 3px;box-shadow:inset 0 0 0 1px #B9C9BE}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#2F7D4F 0%,#6FB287 55%,#CDEBD6 82%,#FFFFFF 100%);border-radius:3px;box-shadow:inset 0 0 0 1px rgba(31,92,56,.35)}
 details{border-top:1px solid var(--line);margin-top:12px}
 summary{font-weight:700;cursor:pointer;padding:9px 0}
 details[open]{padding-bottom:6px}
@@ -182,7 +182,7 @@ a{color:inherit}
     </div>
   </details>
   <p class="s" id="last" style="margin-top:8px"></p>
-  <p class="note" id="footNote">PC Web版のみの推定値です。質問の中身は読み取りません。</p>
+  <p class="note" id="footNote">※推定値です。Web版だけを数えます。文字数だけを数え、本文は保存も送信もしません。</p>
 </main>
 <script src="common.js"></script><script src="estimator.js"></script><script src="home.js"></script><script src="popup.js"></script>
 </body></html>

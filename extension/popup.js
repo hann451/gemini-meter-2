@@ -7,10 +7,10 @@ const fmtPctDiff = r => r > 0 ? `−${r}%` : r === 0 ? '±0%' : `+${-r}%`;
 // 倍率の言葉表示（content.js の multWords と同一仕様。design-uiux-v2 §1）
 const multWords = (m, unknownAvg) => {
   if (!(m > 0)) return unknownAvg ? '今日の平均 —' : '—';
-  if (unknownAvg) return '今日の平均 ' + (m < 10 ? m.toFixed(1) : String(Math.round(m))) + '倍';
+  if (unknownAvg) return '今日の平均 約' + (m < 10 ? m.toFixed(1) : String(Math.round(m))) + '倍';
   if (m < 1.5) return '軽い質問なみ';
-  if (m < 10) return '軽い質問の' + m.toFixed(1) + '倍';
-  return '軽い質問の' + Math.round(m) + '倍';
+  if (m < 10) return '軽い質問の約' + m.toFixed(1) + '倍';
+  return '軽い質問の約' + Math.round(m) + '倍';
 };
 const BASE_MWH = 241;
 const pw = ratio => (typeof phoneWords === 'function' ? phoneWords(ratio) : homeOf(ratio * 15, o.rate).phone);
@@ -216,7 +216,7 @@ function drawV1() {
   $('consent').hidden = !showConsentPrompt;
   $('out').hidden = on;
   $('in').hidden = $('acct').hidden = !on;
-  $('footNote').textContent = 'PC Web版のみの推定値です。質問の中身は読み取りません。';
+  $('footNote').textContent = '※推定値です。Web版だけを数えます。文字数だけを数え、本文は保存も送信もしません。';
   $('joinNote').textContent = 'ニックネームが記録されます。質問の文章は送りません。';
   if (!on) return;
 

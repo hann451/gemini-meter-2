@@ -4,6 +4,7 @@
 素材:
 - GitHub→ダウンロード→保存: video/56/...mp4 (44秒)
 - App StoreのUserscripts画面: video/75/...mp4
+- SafariでGemini→Userscripts許可→同意: video/b7/...mp4
 個人情報区間(共有シート連絡先、iCloudファイル一覧、最近使った項目、
 アプリライブラリ、設定の氏名/Wi-Fi名)は使わない。ステータスバーは
 全フレームで切り落とし、代わりにDynamic Islandだけの上端帯を描く
@@ -12,8 +13,25 @@
 レイアウトは下の「共有ジオメトリ」定数だけで決まる。iPhoneフレーム
 (チタニウム縁+黒ベゼル+側面ボタン)、画面、Dynamic Island、ポインター
 座標はすべてこの定数から計算する。
+
+場面の切り出し:
+- SCENES の各場面は (動画, 元開始秒, 元終了秒, 出力秒, 手順, 字幕, ぼかし)。
+- 元動画の src_start〜src_end を、出力では out_dur 秒に伸縮して使う
+  (ffmpeg: -ss src_start -i video -t out_dur -vf setpts=PTS/((src_end-src_start)/out_dur),fps=FPS)。
+- 同じ動画の場面は時刻が単調に進む(重ならない・逆戻りしない)。起動時に assert で確認する。
+
+ポインター速度の統一:
+- 全移動区間の平均速度を POINTER_SPEED (キャンバスpx/秒) にそろえる。
+  所要時間 = 距離 / POINTER_SPEED。
+- 到着はタップの ARRIVE_LEAD 秒前。移動開始 = 到着 - 所要時間。
+  開始前は開始位置で静止、到着後はタップまで静止。
+- 速度プロファイルは「等速 + 最後の20%で軽く減速」。位置はプロファイルの積分で求める
+  (smoothstepは使わない)。ピーク速度は平均の1.2倍以内。
+- 所要時間が確保できない区間(場面頭から間に合わない、前のタップ+NEXT_GAP秒から間に合わない)は
+  開始位置を対象方向へ寄せて距離を縮め、速度は保ったままにする(その旨をprintする)。
+- 起動時に速度表を出し、全区間が POINTER_SPEED ±15% であることを assert する。
 """
-import subprocess, shutil
+import subprocess, shutil, math
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
 
@@ -90,30 +108,54 @@ STEPS=[
  "5. Userscriptsフォルダへ保存",
  "6. Safariで常に許可→同意→バッジ表示",
 ]
-# (video, start, end, speed, step_index, caption, blur_folders)
+# (video, src_start, src_end, out_dur, step_index, caption, blur_folders)
+# 元動画 src_start〜src_end を出力 out_dur 秒に伸縮する。
+# 同一動画の場面は元時刻が単調増加(前の場面の src_end <= 次の src_start)。check_scenes() で assert。
 SCENES=[
- (VID_APP,0.2,1.9,1.0,0,"App Storeで「Userscripts」を入れる",False),
- (VID_GH,3.4,5.6,1.5,1,"GitHubで userscript フォルダを開く",False),
- (VID_GH,5.6,8.6,1.5,2,"gemini-meter.user.js を開く",False),
- (VID_GH,9.2,13.4,1.5,2,"メニューから Download → ダウンロード",False),
- (VID_GH,16.9,18.9,1.0,3,"ダウンロード完了。共有から「ファイルに保存」",False),
- (VID_GH,36.8,37.45,0.7,4,"このiPhone内 → Userscriptsフォルダ",True),
- (VID_GH,38.2,39.6,1.0,4,"Userscriptsフォルダを開いて「保存」",False),
- (VID_GH,41.9,43.25,1.0,4,"保存名は gemini-meter.user.js（.js必須）",False),
- (VID_B7,2.2,4.3,1.4,5,"SafariでGemini→メニュー→Userscripts",False),
- (VID_B7,4.6,6.3,1.0,5,"「常に許可」を選ぶ",False),
- (VID_B7,6.6,8.7,1.0,5,"「このウェブサイトで常に許可」→バッジ表示",False),
- (VID_B7,10.6,13.3,1.3,5,"同意すると計測スタート（Neon高・約23倍）",False),
+ (VID_APP,0.2,1.9,1.7,0,"App Storeで「Userscripts」を入れる",False),          # 0
+ (VID_GH,3.4,5.4,1.8,1,"GitHubで userscript フォルダを開く",False),            # 1
+ (VID_GH,5.4,8.8,2.4,2,"gemini-meter.user.js を開く",False),                   # 2
+ (VID_GH,8.8,13.2,3.9,2,"メニューから Download → ダウンロード",False),         # 3
+ (VID_GH,16.9,18.9,1.8,3,"ダウンロード完了。共有から「ファイルに保存」",False), # 4
+ (VID_GH,36.2,37.6,1.6,4,"このiPhone内 → Userscriptsフォルダ",True),           # 5
+ (VID_GH,37.6,40.2,2.0,4,"Userscriptsフォルダを開いて「保存」",False),         # 6
+ (VID_GH,40.2,42.2,1.6,4,"保存名は gemini-meter.user.js（.js必須）",False),    # 7
+ (VID_B7,2.2,4.7,2.4,5,"SafariでGemini→メニュー→Userscripts",False),          # 8
+ (VID_B7,4.7,6.4,1.8,5,"「常に許可」を選ぶ",False),                           # 9
+ (VID_B7,6.4,8.8,3.3,5,"「このウェブサイトで常に許可」→バッジ表示",False),     # 10
+ (VID_B7,11.4,13.4,2.2,5,"同意すると計測スタート（Neon高・約23倍）",False),    # 11
 ]
+WARN_SCENES=(5,6,7)
+# ぼかしを元時刻のこの秒以降は無効にする(タップ後にフォルダ内へ遷移したフレームは鮮明に)
+BLUR_SRC_END={5:37.45}
+# 締め: 同意後のきれいなバッジ画面を静止表示
+CLOSE_VIDEO,CLOSE_SRC,CLOSE_DUR=VID_B7,19.6,1.8
 
-def src_p(i,t):
-    """元動画の時刻 t(秒) -> 場面 i の進行度。extract() は -ss start -t (end-start) に
-    setpts=PTS/speed を掛けるので、元動画 start+(end-start)*speed までが進行度0→1に対応する。
-    p = (t-start)/((end-start)*speed)"""
-    _,s0,e0,sp,*_=SCENES[i]
-    return (t-s0)/((e0-s0)*sp)
+def scene_factor(i):
+    """場面 i の速度倍率 = 元動画の長さ / 出力の長さ。"""
+    _,s0,e0,od,*_=SCENES[i]
+    return (e0-s0)/od
 
-# タップ地点: 元動画(720x1560)の実測ピクセル座標
+def src_to_out(i,t):
+    """元動画の時刻 t(秒) -> 場面 i の出力内時刻(秒)。"""
+    _,s0,e0,od,*_=SCENES[i]
+    return (t-s0)*od/(e0-s0)
+
+def check_scenes():
+    """同一動画で場面が重ならない・逆戻りしないことを確認する。"""
+    last={}
+    for i,(vid,s0,e0,od,*_) in enumerate(SCENES):
+        assert s0<e0 and od>0, f"場面{i}: 範囲/出力尺が不正 {s0}-{e0} out{od}"
+        if vid in last:
+            pj,pe=last[vid]
+            assert s0>=pe-1e-9, f"場面{i}: 元時刻 {s0} が場面{pj}の終了 {pe} より前(重なり/逆戻り)"
+        last[vid]=(i,e0)
+    if CLOSE_VIDEO in last:
+        assert CLOSE_SRC>=last[CLOSE_VIDEO][1]-1e-9, "締めの静止フレームが逆戻りしている"
+    for i in BLUR_SRC_END:
+        assert SCENES[i][6], f"場面{i}: BLUR_SRC_END はぼかし場面にだけ指定する"
+
+# タップ地点: 元動画(720x1560)の実測ピクセル座標(変更しない)
 CLOUD=src_uv(310,410)          # App Store クラウドDLアイコン
 FOLDER=src_uv(167,1186)        # GitHub userscript フォルダ行
 FILE=src_uv(200,930)           # gemini-meter.user.js 行
@@ -128,75 +170,147 @@ MENU_US=src_uv(216,814)        # Safariメニュー内 Userscripts
 ALWAYS=src_uv(360,981)         # 「常に許可...」
 SITE=src_uv(360,896)           # 「このウェブサイトで常に許可」
 BADGE=src_uv(525,450)          # 右上バッジ
-CHECK=src_uv(640,806)          # 同意チェック
 AGREE=src_uv(304,988)          # 同意ボタン
+TARGETS=dict(CLOUD=CLOUD,FOLDER=FOLDER,FILE=FILE,DOTS=DOTS,DOWNLOAD=DOWNLOAD,DIALOG=DIALOG,
+             DLROW=DLROW,US_FOLDER=US_FOLDER,SAVE=SAVE,TITLE=TITLE,MENU_US=MENU_US,
+             ALWAYS=ALWAYS,SITE=SITE,BADGE=BADGE,AGREE=AGREE)
 
-# 各場面のポインター軌跡 (進行度, 横位置, 縦位置) とタップ時刻(進行度)
-# 横・縦は収録内容(CROP後)に対する正規化座標。screen_xy()で変換する。
-# タップは到達して静止してから押す（到達キー < タップ）。src_p() の引数は元動画の実測タップ時刻。
+# 各場面のポインター: (開始位置uv, [(対象名, タップの元動画時刻秒), ...])
+# タップ時刻は元動画の実測値。src_to_out() で場面内の出力秒に換算し、軌跡は秒単位で組み立てる。
 POINTERS=[
- ([(0,.50,.45),(.55,*CLOUD),(1,*CLOUD)],[.70]),                                      # 0 App Store: クラウドDLアイコン
- ([(0,.30,.30),(.24,*FOLDER),(1,*FOLDER)],[src_p(1,4.39)]),                           # 1 userscript フォルダ行（元4.39s → p=.300）
- ([(0,.18,.74),(.27,*FILE),(1,*FILE)],[src_p(2,7.09)]),                               # 2 gemini-meter.user.js 行（元7.09s → p=.331）
- ([(0,.88,.30),(.04,*DOTS),(.09,*DOTS),(.20,*DOWNLOAD),(.30,*DOWNLOAD),(.48,*DIALOG),(1,*DIALOG)],
-  [src_p(3,9.55),src_p(3,10.70),src_p(3,12.55)]),                                     # 3 「...」(元9.55s→.056)→Download(元10.70s→.238)→ダウンロード(元12.55s→.532)
- ([(0,.70,.45),(.55,*DLROW),(1,*DLROW)],[src_p(4,18.22)]),                            # 4 ダウンロード一覧の行（元18.22s → p=.660）
- ([(0,.35,.20),(.60,*US_FOLDER),(1,*US_FOLDER)],[.78]),                               # 5 Userscriptsフォルダアイコン
- ([(0,.30,.30),(.60,*SAVE),(1,*SAVE)],[.82]),                                         # 6 「保存」
- ([(0,.80,.12),(.50,*TITLE),(1,*TITLE)],[.65]),                                       # 7 ファイル名タイトル
- ([(0,.60,.15),(.68,*MENU_US),(1,*MENU_US)],[src_p(8,4.49)]),                         # 8 メニュー内 Userscripts（元4.49s → p=.779）
- ([(0,*MENU_US),(.66,*ALWAYS),(1,*ALWAYS)],[src_p(9,5.86)]),                          # 9 「常に許可...」（元5.86s → p=.741）
- ([(0,*ALWAYS),(.50,*SITE),(.68,*SITE),(.85,*BADGE),(1,*BADGE)],[src_p(10,7.94),.90]), # 10 このウェブサイトで常に許可（元7.94s → p=.638）→バッジ
- ([(0,*BADGE),(.14,*CHECK),(.22,*CHECK),(.55,*AGREE),(1,*AGREE)],[.18,src_p(11,12.74)]), # 11 チェック(.18)→同意（元12.74s → p=.610）, speed1.3
+ ((.50,.45),[("CLOUD",1.39)]),                                      # 0 クラウドDL(従来の出力1.19s相当, 倍率1.0)
+ ((.30,.30),[("FOLDER",4.39)]),                                     # 1 userscript フォルダ行
+ ((.18,.74),[("FILE",7.09)]),                                       # 2 gemini-meter.user.js 行
+ ((.88,.30),[("DOTS",9.55),("DOWNLOAD",10.70),("DIALOG",12.55)]),   # 3 「...」→Download→ダウンロード
+ ((.70,.45),[("DLROW",18.22)]),                                     # 4 ダウンロード一覧の行
+ ((.35,.20),[("US_FOLDER",37.2)]),                                  # 5 Userscriptsフォルダ
+ ((.30,.30),[("SAVE",39.7)]),                                       # 6 「保存」
+ ((.80,.12),[("TITLE",41.2)]),                                      # 7 ファイル名タイトル
+ ((.60,.15),[("MENU_US",4.49)]),                                    # 8 メニュー内 Userscripts
+ (MENU_US,[("ALWAYS",5.86)]),                                       # 9 「常に許可...」
+ (ALWAYS,[("SITE",7.94),("BADGE",8.65)]),                           # 10 このウェブサイトで常に許可→バッジ
+ (BADGE,[("AGREE",12.74)]),                                         # 11 同意(チェックは押さない)
 ]
-CLOSE_POINTER=([(0,*AGREE),(.35,*BADGE),(1,*BADGE)],[.50,.85])                       # 締め: バッジ「軽い質問の23倍」
+# 締め: (開始位置uv, [(対象名, 出力秒), ...]) こちらは静止画なので出力秒で直接指定
+CLOSE_POINTER=(AGREE,[("BADGE",1.05),("BADGE",1.55)])
+assert len(POINTERS)==len(SCENES)
 
-# 各タップの出力GIF上の時刻(秒)の目安。場面長=end-start、場面内時刻≈進行度×場面長。
-# 正確な値は main() が実フレーム数から計算して表示し、WORK/tap_times.tsv に書く（コンタクトシート抽出用）。
-#   場面  対象             元時刻   進行度  出力≈
-#   0     cloud            -        .700    1.19
-#   1     folder           4.39     .300    2.36
-#   2     file             7.09     .331    4.89
-#   3     dots             9.55     .056    7.13
-#   3     Download         10.70    .238    7.90
-#   3     dialog           12.55    .532    9.13
-#   4     dlrow            18.22    .660   12.42
-#   5     Userscripts      -        .780   13.61
-#   6     save             -        .820   14.90
-#   7     title            -        .650   16.03
-#   8     menu Userscripts 4.49     .779   18.14
-#   9     always           5.86     .741   19.86
-#   10    site             7.94     .638   21.64
-#   10    badge            -        .900   22.19
-#   11    check            -        .180   22.89
-#   11    agree            12.74    .610   24.05
-#   締め  badge            -        .500   26.00
-#   締め  badge            -        .850   26.63
-TAP_OUTPUT_TIMES=[]            # main() が (場面, タップ番号, 出力秒) を詰める
-RIPPLE_LEN=0.16
+# ---------------- ポインター速度統一 ----------------
+POINTER_SPEED=280.0     # 目標平均速度(キャンバスpx/秒)
+SPEED_TOL=0.15          # 許容誤差 ±15%
+ARRIVE_LEAD=0.15        # 到着はタップのこの秒数前
+NEXT_GAP=0.10           # 前のタップからこの秒数以降に次の移動を開始
+MIN_MOVE_PX=1.0         # これ未満の移動は移動なし(その場でタップ)扱い
+EASE_TAIL=0.20          # 最後のこの割合の時間で減速
+EASE_END_RATIO=0.40     # 減速後の終端速度 / 等速部の速度
+RIPPLE_SEC=0.16         # 波紋の長さ(秒)
+TAP_OUTPUT_TIMES=[]     # main() が (場面, タップ番号, 出力秒, 対象名) を詰める
 
-def pointer_at(spec,p):
-    keys,taps=spec
-    if p<=keys[0][0]: u,v=keys[0][1],keys[0][2]
-    elif p>=keys[-1][0]: u,v=keys[-1][1],keys[-1][2]
-    else:
-        for (p0,u0,v0),(p1,u1,v1) in zip(keys,keys[1:]):
-            if p0<=p<=p1:
-                t=(p-p0)/max(1e-6,p1-p0); t=t*t*(3-2*t)  # smoothstep
-                u,v=u0+(u1-u0)*t,v0+(v1-v0)*t; break
-    ripple=None; ru,rv=u,v
-    for tp in taps:
-        dt=p-tp
-        if 0<=dt<RIPPLE_LEN:
-            ripple=dt/RIPPLE_LEN
-            ru,rv=pointer_at((keys,[]),tp)[:2]  # 波紋はタップ地点に固定
-    return u,v,ripple,ru,rv
+def _ease_peak():
+    """等速部の速度(平均速度=1としたとき)。距離=1になるよう正規化。"""
+    return 1.0/(1.0-EASE_TAIL*(1.0-EASE_END_RATIO)/2.0)
+assert _ease_peak()<=1.2, "ピーク速度が平均の1.2倍を超える"
 
-def draw_pointer(img,spec,p):
+def ease_s(tau):
+    """正規化時間 tau(0-1) -> 正規化距離(0-1)。速度プロファイルの積分。
+    0〜(1-TAIL): 速度 vp で等速、(1-TAIL)〜1: vp から vp*END_RATIO へ線形に減速。"""
+    tau=min(1.0,max(0.0,tau)); vp=_ease_peak(); c=1.0-EASE_TAIL
+    if tau<=c: return vp*tau
+    x=tau-c
+    return vp*(c+x-(1.0-EASE_END_RATIO)*x*x/(2.0*EASE_TAIL))
+assert abs(ease_s(1.0)-1.0)<1e-9
+
+def _dist(a,b): return math.hypot(b[0]-a[0],b[1]-a[1])
+
+def build_track(label,out_dur,start_uv,taps):
+    """秒単位のポインター軌跡を作る。taps=[(対象名, 出力秒)]。座標はキャンバスpx。"""
+    pos=screen_xy(*start_uv); init=pos
+    moves=[]; tap_list=[]; prev_tap=None
+    for j,(name,tt) in enumerate(taps):
+        tgt=screen_xy(*TARGETS[name])
+        assert 0<tt<out_dur, f"場面{label}: タップ{j}({name}) {tt:.3f}s が場面外(0-{out_dur})"
+        if prev_tap is not None:
+            assert tt>prev_tap, f"場面{label}: タップ{j} が前のタップより前"
+        arrive=tt-ARRIVE_LEAD
+        earliest=0.0 if prev_tap is None else prev_tap+NEXT_GAP
+        d=_dist(pos,tgt)
+        if d>=MIN_MOVE_PX:
+            dur=d/POINTER_SPEED; t0=arrive-dur; a=pos
+            if t0<earliest-1e-9:
+                avail=arrive-earliest
+                if avail<1.0/FPS:
+                    raise SystemExit(f"ERROR: 場面{label} 区間{j}({name}): 移動時間が取れない "
+                                     f"(到着{arrive:.3f}s, 開始可能{earliest:.3f}s)")
+                nd=avail*POINTER_SPEED; r=nd/d
+                a=(tgt[0]+(pos[0]-tgt[0])*r, tgt[1]+(pos[1]-tgt[1])*r)
+                assert prev_tap is None, (f"場面{label} 区間{j}({name}): 2区間目以降の開始位置寄せは"
+                                          f"ポインターの瞬間移動になるため不可。場面の出力尺を伸ばすこと")
+                kind="場面頭"
+                print(f"  [寄せ] 場面{label} 区間{j}({name}): {kind}から間に合わないため開始位置を "
+                      f"{d-nd:.1f}px 対象寄りへ (距離 {d:.1f}→{nd:.1f}px"
+                      + (f", 直前位置から {_dist(pos,a):.1f}px ジャンプ)" if prev_tap is not None else ")"))
+                d,dur,t0=nd,avail,earliest
+            moves.append(dict(j=j,name=name,t0=t0,t1=arrive,a=a,b=tgt,dist=d))
+            if j==0: init=a
+        assert tt+RIPPLE_SEC<=out_dur, (f"場面{label} タップ{j}({name}): 波紋が場面末で切れる "
+                                        f"({tt:.2f}+{RIPPLE_SEC}>{out_dur})")
+        tap_list.append(dict(j=j,name=name,t=tt,xy=tgt))
+        pos=tgt; prev_tap=tt
+    return dict(label=label,out_dur=out_dur,init=init,moves=moves,taps=tap_list)
+
+def track_xy(tr,t):
+    """出力秒 t のポインター位置(キャンバスpx)。開始前は静止、移動後は到着点で静止。"""
+    pos=tr["init"]
+    for m in tr["moves"]:
+        if t<m["t0"]: return pos
+        if t<m["t1"]:
+            s=ease_s((t-m["t0"])/(m["t1"]-m["t0"]))
+            return (m["a"][0]+(m["b"][0]-m["a"][0])*s, m["a"][1]+(m["b"][1]-m["a"][1])*s)
+        pos=m["b"]
+    return pos
+
+def measure_move(tr,m,n=400):
+    """実装した位置関数を細かくサンプルして平均速度・ピーク速度を測る。"""
+    dt=(m["t1"]-m["t0"])/n
+    pts=[track_xy(tr,m["t0"]+dt*i) for i in range(n)]+[m["b"]]
+    steps=[_dist(p,q) for p,q in zip(pts,pts[1:])]
+    return sum(steps)/(m["t1"]-m["t0"]), max(steps)/dt
+
+def build_all_tracks():
+    tracks=[]
+    for i,(start_uv,taps) in enumerate(POINTERS):
+        od=SCENES[i][3]; s0,e0=SCENES[i][1],SCENES[i][2]
+        for name,ts in taps:
+            assert s0<=ts<=e0, f"場面{i}: タップ元時刻 {ts} が範囲 {s0}-{e0} の外"
+        tracks.append(build_track(i,od,start_uv,[(n,src_to_out(i,ts)) for n,ts in taps]))
+    close=build_track("close",CLOSE_DUR,CLOSE_POINTER[0],CLOSE_POINTER[1])
+    # 速度表
+    print(f"pointer speed table (target {POINTER_SPEED:.0f}px/s ±{SPEED_TOL*100:.0f}%, "
+          f"peak<=1.2x avg)")
+    print("  場面   区間 対象        距離px  所要s  開始s  到着s  平均px/s  ピークpx/s")
+    for tr in tracks+[close]:
+        for m in tr["moves"]:
+            avg,peak=measure_move(tr,m)
+            print(f"  {str(tr['label']):6s} {m['j']:3d}  {m['name']:10s} {m['dist']:7.1f} "
+                  f"{m['t1']-m['t0']:6.3f} {m['t0']:6.3f} {m['t1']:6.3f} {avg:9.1f} {peak:10.1f}")
+            assert abs(avg/POINTER_SPEED-1.0)<=SPEED_TOL, \
+                f"場面{tr['label']} 区間{m['j']}: 平均速度 {avg:.1f} が範囲外"
+            assert peak<=1.2*avg*1.01, f"場面{tr['label']} 区間{m['j']}: ピーク {peak:.1f} が平均の1.2倍超"
+    return tracks,close
+
+def pointer_at(tr,t):
+    """出力秒 t -> (x, y, 波紋進行度 or None, 波紋x, 波紋y)。波紋はタップ地点に固定。"""
+    x,y=track_xy(tr,t)
+    ripple=None; rx,ry=x,y
+    for tp in tr["taps"]:
+        dt=t-tp["t"]
+        if 0<=dt<RIPPLE_SEC:
+            ripple=dt/RIPPLE_SEC; rx,ry=tp["xy"]
+    return x,y,ripple,rx,ry
+
+def draw_pointer(img,tr,t):
     """ポインターは毎フレーム新しいレイヤーに1つだけ描く(残像なし)。"""
-    u,v,ripple,ru,rv=pointer_at(spec,p)
-    cx,cy=screen_xy(u,v)
-    rx,ry=screen_xy(ru,rv)
+    cx,cy,ripple,rx,ry=pointer_at(tr,t)
     ov=Image.new("RGBA",(W,H),(0,0,0,0)); d=ImageDraw.Draw(ov)
     if ripple is not None:
         r=14+28*ripple; a=int(200*(1-ripple))
@@ -284,27 +398,35 @@ def blur_region(im,box,block=22):
     small=reg.resize((max(1,(x1-x0)//block),max(1,(y1-y0)//block)),Image.BILINEAR)
     im.paste(small.resize((x1-x0,y1-y0),Image.BILINEAR).filter(ImageFilter.GaussianBlur(8)),(x0,y0))
 
-def extract(video,start,end,speed,blur,tag):
+def extract(video,src_start,src_end,out_dur,blur,tag,blur_src_end=None):
+    """元動画 src_start〜src_end を出力 out_dur 秒に伸縮して FPS で取り出す。
+    -t は出力側の長さ。setpts の倍率 (src_end-src_start)/out_dur により、
+    出力 out_dur 秒がちょうど元動画 src_start〜src_end に対応する。"""
     d=WORK/tag; d.mkdir(parents=True,exist_ok=True)
-    # 注意: -t は出力側の長さ。速度変更後の長さが (end-start) 秒になり、
-    # 元動画は start+(end-start)*speed まで使われる。POINTERSはこの挙動で実測調整済みなので変えない。
-    subprocess.run(["ffmpeg","-y","-loglevel","error","-ss",str(start),"-i",str(video),
-        "-t",str(end-start),"-vf",f"setpts=PTS/{speed},fps={FPS}",
+    factor=(src_end-src_start)/out_dur
+    subprocess.run(["ffmpeg","-y","-loglevel","error","-ss",f"{src_start:.3f}","-i",str(video),
+        "-t",f"{out_dur:.3f}","-vf",f"setpts=PTS/{factor:.6f},fps={FPS}",
         "-q:v","2",str(d/"%04d.jpg")],check=True)
     frames=[]
-    for p in sorted(d.glob("*.jpg")):
+    for k,p in enumerate(sorted(d.glob("*.jpg"))):
         im=Image.open(p).convert("RGB")  # 720x1560
-        if blur:  # フォルダ一覧: Userscriptsのマス(x<240,y285-600: アイコン+ラベル+項目数)だけ鮮明に残す
+        src_t=src_start+(k/FPS)*factor   # このフレームの元動画時刻
+        if blur and (blur_src_end is None or src_t<blur_src_end):
+            # フォルダ一覧: Userscriptsのマス(x<240,y285-600: アイコン+ラベル+項目数)だけ鮮明に残す
             blur_region(im,(0,190,720,285))     # 上段見出し・パス
             blur_region(im,(240,285,720,1420))  # 右側の他フォルダ
             blur_region(im,(0,600,240,1420))    # 左列の下段フォルダ(ラベル y547-575 より下から)
         frames.append(im.crop(CROP))  # ステータスバー+Safariツールバー切り落とし
+    exp=round(out_dur*FPS)
+    if abs(len(frames)-exp)>1:
+        print(f"  [注意] {tag}: フレーム数 {len(frames)} (期待 {exp})")
+    if not frames: raise SystemExit(f"ERROR: {tag}: フレームが取れない")
     return frames
 
-def compose(phone_im,step,caption,warn=False,pointer=None,progress=0):
+def compose(phone_im,step,caption,warn=False,track=None,t=0.0):
     img=phone_base().copy()
     img.paste(render_screen(phone_im),(SX,SY),screen_mask())
-    if pointer is not None: img=draw_pointer(img,pointer,progress)
+    if track is not None: img=draw_pointer(img,track,t)
     d=ImageDraw.Draw(img)
     # steps right
     x=TEXT_X; y=54
@@ -328,10 +450,10 @@ def compose(phone_im,step,caption,warn=False,pointer=None,progress=0):
     return img
 
 # ---------------- 静止フレーム間引き + 可変ディレイGIF ----------------
-def pointer_state(spec,p):
+def pointer_state(tr,t):
     """ポインターの見た目を決める値。前フレームと違えば「動いている」。"""
-    u,v,ripple,_,_=pointer_at(spec,p)
-    return (round(u,4),round(v,4),None if ripple is None else round(ripple,3))
+    x,y,ripple,_,_=pointer_at(tr,t)
+    return (round(x,1),round(y,1),None if ripple is None else round(ripple,3))
 
 def frame_changed(a,b):
     d=ImageChops.difference(a,b).convert("L").point(lambda x:255 if x>DIFF_LEVEL else 0)
@@ -379,6 +501,8 @@ def read_gif_delays_ms(path):
     return d
 
 def main():
+    check_scenes()
+    tracks,close_track=build_all_tracks()     # 抽出前に速度表を出して assert(早期失敗)
     if WORK.exists(): shutil.rmtree(WORK)
     out=WORK/"out"; out.mkdir(parents=True)
     print("geometry: phone",(PX,PY,PHONE_W,PHONE_H),"screen",(SX,SY,SCREEN_W,SCREEN_H),
@@ -391,24 +515,26 @@ def main():
             img.save(out/f"{len(hold):04d}.png"); hold.append(1); st["last"]=img
         else:
             hold[-1]+=1     # 静止: 直前の採用フレームの表示を1コマ延ばす
-    def run_scene(frames,step,cap,spec,warn=False,label=None):
-        n=len(frames); prev=None
-        for ti,tp in enumerate(spec[1]):           # タップの出力時刻(秒)を記録
-            TAP_OUTPUT_TIMES.append((label,ti,(st["src"]+tp*max(1,n-1))/FPS))
+    def run_scene(frames,step,cap,track,warn=False):
+        """track は場面の出力尺(秒)で組み立て済み。フレーム k の場面内時刻は k/FPS 秒。"""
+        base=st["src"]/FPS; prev=None
+        for tp in track["taps"]:                  # タップの出力GIF時刻(秒)を記録
+            TAP_OUTPUT_TIMES.append((track["label"],tp["j"],base+tp["t"],tp["name"]))
         for k,fr in enumerate(frames):
-            prog=k/max(1,n-1)                       # 進行度はフレーム数で正規化。FPSを変えても内容との対応は同じ
-            ps=pointer_state(spec,prog)
+            t=k/FPS
+            ps=pointer_state(track,t)
             pinned=(k==0) or (ps!=prev) or (ps[2] is not None)   # 場面頭・移動中・波紋中は間引かない
             prev=ps
-            emit(compose(fr,step,cap,warn=warn,pointer=spec,progress=prog),pinned)
-    for i,(vid,s,e,sp,step,cap,blur) in enumerate(SCENES):
-        run_scene(extract(vid,s,e,sp,blur,f"s{i}"),step,cap,POINTERS[i],warn=(i in (5,6,7)),label=i)
+            emit(compose(fr,step,cap,warn=warn,track=track,t=t),pinned)
+    for i,(vid,s0,e0,od,step,cap,blur) in enumerate(SCENES):
+        frames=extract(vid,s0,e0,od,blur,f"s{i}",BLUR_SRC_END.get(i))
+        run_scene(frames,step,cap,tracks[i],warn=(i in WARN_SCENES))
     # closing: freeze clean 23x badge frame (panel scroll glitch 14-18s unused)
-    fr=extract(VID_B7,19.6,19.8,1.0,False,"end")[0]
-    run_scene([fr]*int(1.8*FPS),5,"同意→右上にバッジ、計測スタート",CLOSE_POINTER,label="close")
+    fr=extract(CLOSE_VIDEO,CLOSE_SRC,CLOSE_SRC+0.2,0.2,False,"end")[0]
+    run_scene([fr]*round(CLOSE_DUR*FPS),5,"同意→右上にバッジ、計測スタート",close_track)
     with open(WORK/"tap_times.tsv","w") as f:
-        for sc,ti,t in TAP_OUTPUT_TIMES:
-            print(f"  tap scene {sc} #{ti}: {t:.2f}s"); f.write(f"{sc}\t{ti}\t{t:.3f}\n")
+        for sc,ti,t,name in TAP_OUTPUT_TIMES:
+            print(f"  tap scene {sc} #{ti} {name}: {t:.2f}s"); f.write(f"{sc}\t{ti}\t{t:.3f}\n")
 
     assert sum(hold)==st["src"]
     delays=[h*CS for h in hold]

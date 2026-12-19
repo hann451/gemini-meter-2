@@ -34,7 +34,7 @@
   .badge:focus-visible{outline:2px solid #FFFFFF;outline-offset:0;box-shadow:0 0 0 4px var(--accent)}
   .logo{width:18px;height:18px;flex-shrink:0;fill:none;stroke:var(--accent-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
   .p-title .logo{stroke:var(--leaf)}
-  /* 葉アニメーション（design-animation-claude §2〜§4）: transform/opacityのみ、色は1回transition */
+  /* 葉アニメーション: transform/opacityのみ、色は1回transition */
   .lg{display:inline-flex;width:18px;height:18px;flex-shrink:0;position:relative}
   .lg svg{width:100%;height:100%;overflow:visible}
   .lg .lf-all{transform-box:view-box;transform-origin:50% 88%}
@@ -297,7 +297,7 @@
   let multAnim = null; // モード変化時の倍率カウントアップ（§5-1）
 
   const BASE_MWH = 241; // 軽い質問の e1 代表値（0.24Wh 基準）
-  // 倍率の言葉表示（design-uiux-v2 §1）。unknownAvg=true は「今日の平均」として出す
+  // 倍率の言葉表示。unknownAvg=true は「今日の平均」として出す
   const multWords = (m, unknownAvg) => {
     if (!(m > 0)) return unknownAvg ? '今日の平均 —' : '—';
     if (unknownAvg) return '今日の平均 約' + (m < 10 ? m.toFixed(1) : String(Math.round(m))) + '倍';
@@ -428,7 +428,7 @@
   badge.addEventListener('click', () => { if (stale) { if (typeof location !== 'undefined') location.reload(); } else setOpen(!open); });
   closeBtn.addEventListener('click', () => { setOpen(false); badge.focus(); });
 
-  /* 葉アニメーションのJSつなぎ（design-animation-claude §2・§3・§5）。
+  /* 葉アニメーションのJSつなぎ。
      待機の浮遊は枠内の葉ロゴだけ。風は右→左、決め打ち間隔で最大40回/ページ。
      タイマーはガスト・入力の静まり待ち・後片付けが各1本（setIntervalは増やさない）。 */
   const gen = { eids: new Map(), timer: 0, startT: 0, lo: 0, hi: 0, shown: 0, center: 0, hasOutput: false, pendingEnd: false, pendingTimer: 0, barTimer: 0, consumed: new Set() };

@@ -10,7 +10,7 @@ const GM = require('../extension/common.js');
 const { GM_DETECT, watchGemini } = require('../extension/detect.js');
 const { homeOf, phoneWords, homeRange } = require('../extension/home.js');
 
-describe('UI再設計v2 (design-uiux-v2)', () => {
+describe('UI再設計v2', () => {
   it('parseModelAndThink: 表示名labelとviaを残す', () => {
     assert.deepEqual(GM_DETECT.parseModelAndThink('Neon 高', ''),
       { model: 'pro', think: 'high', label: 'Neon 高', via: 'level' });
@@ -261,7 +261,7 @@ describe('UI再設計v2 (design-uiux-v2)', () => {
     assert.match(content, /\.b-text\{[^}]*min-width:9\.5em/);
     const userscript = fs.readFileSync(path.resolve(__dirname, '../userscript/gemini-meter.user.js'), 'utf8');
     for (const src of [content, userscript]) {
-      // 導線ピル削除（design-animation-claude §1）
+      // 導線ピル削除
       assert.doesNotMatch(src, /モデルを切り替える|guide-row|guideBtn|guideX|GUIDE_MULT|updateGuide|guideNote/);
       // アニメーションv4（実機フィードバック2026-12-19: 枠外の緑要素なし、風は右→左、
       // 葉ロゴの往復はJS駆動の連続関数、計算中は豆電球がビリビリ震える）

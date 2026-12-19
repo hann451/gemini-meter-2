@@ -4,7 +4,7 @@ let showConsent = false;
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 const send = async (k, d = {}) => { const r = await chrome.runtime.sendMessage({ k, ...d }); if (r?.error) throw Error(r.error); };
 const fmtPctDiff = r => r > 0 ? `−${r}%` : r === 0 ? '±0%' : `+${-r}%`;
-// 倍率の言葉表示（content.js の multWords と同一仕様。design-uiux-v2 §1）
+// 倍率の言葉表示（content.js の multWords と同一仕様）
 const multWords = (m, unknownAvg) => {
   if (!(m > 0)) return unknownAvg ? '今日の平均 —' : '—';
   if (unknownAvg) return '今日の平均 約' + (m < 10 ? m.toFixed(1) : String(Math.round(m))) + '倍';

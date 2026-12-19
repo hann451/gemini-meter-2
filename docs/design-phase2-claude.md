@@ -3,7 +3,7 @@
 - 作成日: 2026-12-16
 - 版: 仕様 v1.0（推定式の版 `e1`）。設計のみで、実装と実機確認はまだ行っていない
 - 対象: 拡張 `extension/`（現行 manifest 2.3.0）と `apps-script/Code.gs`
-- 前提文書: `docs/design-duet-20261216.md`（UI・ランキング指標）、`docs/design-phase2-swarm.md`（Phase 2 スウォーム合意）
+- 前提文書: `docs/design-duet-20261216.md`（UI・ランキング指標）
 - 表記: 【事実】は出典やコードで確認したこと、【推測】は根拠からの推論、【設計値】は根拠のない仮置きで、パイロットで調整する値。
 - 各節は「決めること／決めた値／理由／未確認」の表でまとめる。
 
@@ -634,7 +634,7 @@ R(u):  // 今日を含まない直近7日
 - MIT Technology Review (2025-05-20). We did the math on AI's energy footprint. https://www.technologyreview.com/2025/05/20/1116327/ai-energy-usage-climate-footprint-big-tech/ （動画の値。原文は再確認していない）
 - Google Apps Script Quotas. https://developers.google.com/apps-script/guides/services/quotas （Properties の 9KB・500KB、同時実行30）
 - Google Apps Script: Create and manage deployments. https://developers.google.com/apps-script/concepts/deployments （版を更新しても URL が変わらないこと）
-- `docs/design-duet-20261216.md`、`docs/design-phase2-swarm.md`、`extension/*.js`、`apps-script/Code.gs`（2026-12-16 時点のリポジトリ）
+- `docs/design-duet-20261216.md`、`extension/*.js`、`apps-script/Code.gs`（2026-12-16 時点のリポジトリ）
 
 ## 付録: 【設計値】一覧
 
